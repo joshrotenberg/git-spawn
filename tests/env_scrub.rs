@@ -156,10 +156,13 @@ async fn explicit_update_after_scrub_wins() {
     assert_eq!(canonical(git_dir), canonical(target.path().join(".git")));
 }
 
-/// Variables a POSIX shell or Git adds to the environment of a `!` alias.
+/// Variables a POSIX shell, Git or the OS adds to the environment of a `!`
+/// alias. macOS adds `__CF_USER_TEXT_ENCODING` to every process.
 #[cfg(unix)]
 fn added_by_shell_or_git(key: &str) -> bool {
-    key.starts_with("GIT_") || matches!(key, "PWD" | "OLDPWD" | "SHLVL" | "_")
+    key.starts_with("GIT_")
+        || key.starts_with("__CF_")
+        || matches!(key, "PWD" | "OLDPWD" | "SHLVL" | "_")
 }
 
 #[tokio::test]
