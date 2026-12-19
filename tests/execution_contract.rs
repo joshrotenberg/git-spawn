@@ -132,6 +132,7 @@ impl Fixture {
         CommandExecutor::new()
             .cwd(self.dir.path())
             .with_env("PATH", self.bin.as_os_str())
+            .assume_git_version(git_spawn::GitVersion::new(2, 99, 0))
             .with_env("GIT_SPAWN_TEST_READY", self.path("ready"))
             .with_env("GIT_SPAWN_TEST_RELEASE", self.path("release"))
             .with_env("GIT_SPAWN_TEST_EFFECT", self.path("effect"))
@@ -209,7 +210,7 @@ async fn spawn_failure_is_distinct_from_child_execution_failure() {
         .execute_command_os_unchecked(vec!["side-effect".into()])
         .await
         .unwrap_err();
-    assert!(matches!(err, Error::Io { .. }));
+    assert!(matches!(err, Error::GitNotFound));
     assert!(!fixture.path("effect").exists());
 }
 
@@ -253,6 +254,7 @@ async fn git_command_trait_forwards_execution_configuration() {
     command
         .current_dir(fixture.dir.path())
         .env("PATH", fixture.bin.as_os_str())
+        .assume_git_version(git_spawn::GitVersion::new(2, 99, 0))
         .env("GIT_SPAWN_TEST_OVERRIDE", "temporary")
         .env_remove("GIT_SPAWN_TEST_OVERRIDE")
         .stdin_null()
@@ -436,7 +438,9 @@ fn stdin_child_harness() {
         .build()
         .unwrap()
         .block_on(async {
-            let mut executor = CommandExecutor::new().with_env("PATH", bin);
+            let mut executor = CommandExecutor::new()
+                .with_env("PATH", bin)
+                .assume_git_version(git_spawn::GitVersion::new(2, 99, 0));
             if mode.contains("timed") {
                 executor = executor.timeout(Duration::from_secs(2));
             }
@@ -680,6 +684,7 @@ fn environment_child_harness() {
     runtime.block_on(async {
         let executor = CommandExecutor::new()
             .with_env("PATH", bin)
+            .assume_git_version(git_spawn::GitVersion::new(2, 99, 0))
             .with_env("GIT_SPAWN_TEST_OVERRIDE", "override-sentinel")
             .env_remove("GIT_SPAWN_TEST_INHERITED");
         let output = executor

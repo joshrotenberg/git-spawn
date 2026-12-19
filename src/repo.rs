@@ -200,8 +200,12 @@ impl Repository {
     ///
     /// Requires Git 2.31 or later for `--path-format=absolute`.
     pub async fn pin(&self) -> Result<Self> {
-        let output = self
-            .rev_parse()
+        let mut command = self.rev_parse();
+        command
+            .get_executor()
+            .check_git_version(Some(crate::GitVersion::new(2, 31, 0)))
+            .await?;
+        let output = command
             .args([
                 "--is-bare-repository",
                 "--is-inside-work-tree",

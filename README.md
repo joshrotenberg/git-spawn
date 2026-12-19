@@ -325,6 +325,27 @@ let out = command
 # }
 ```
 
+### Git binary and version floor
+
+Commands spawn an absolute path: `git_program(path)` if set, else
+`GIT_SPAWN_GIT`, else the first `git` in the absolute entries of `PATH`
+(empty and relative entries such as `.` are skipped, so a `git` planted in a
+checkout never runs). The crate supports git 2.25+; `git --version` is probed
+once per binary and cached. Builders that use newer flags (for example
+`init --initial-branch`, `merge-tree --write-tree`) return
+`Error::UnsupportedVersion` on an older git instead of git's own error. Tests
+with a fake git can skip the probe with `assume_git_version`.
+
+```rust
+use git_spawn::{CommandDefaults, GitVersion, Repository};
+
+let repo = Repository::open(".")?.with_defaults(
+    CommandDefaults::new()
+        .git_program("/opt/git/bin/git")
+        .assume_git_version(GitVersion::new(2, 45, 0)),
+);
+```
+
 ### Failure kinds
 
 `Error::kind()` classifies any error into a `GitFailureKind`, so callers don't

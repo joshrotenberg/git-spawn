@@ -207,6 +207,13 @@ impl GitCommand for RevParseCommand {
         &mut self.executor
     }
 
+    /// Git 2.31 for [`absolute_git_common_dir`](Self::absolute_git_common_dir)
+    /// (`--path-format=absolute`).
+    fn required_git_version(&self) -> Option<crate::GitVersion> {
+        matches!(self.git_common_dir, Some(GitCommonDirFormat::Absolute))
+            .then_some(crate::GitVersion::new(2, 31, 0))
+    }
+
     fn validate_arguments(&self) -> crate::error::Result<()> {
         crate::command::check_each("revision", &self.rev_args)
     }

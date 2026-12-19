@@ -94,6 +94,13 @@ impl GitCommand for InitCommand {
         &mut self.executor
     }
 
+    /// Git 2.28 for [`initial_branch`](Self::initial_branch).
+    fn required_git_version(&self) -> Option<crate::GitVersion> {
+        self.initial_branch
+            .is_some()
+            .then_some(crate::GitVersion::new(2, 28, 0))
+    }
+
     fn build_command_args(&self) -> Vec<String> {
         let mut args = vec!["init".to_string()];
         if self.bare {
