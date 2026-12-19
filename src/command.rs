@@ -256,6 +256,35 @@ pub trait GitCommand {
         self.get_executor().execute_command_os_unchecked(args).await
     }
 
+    /// Run the command, sending stdout and stderr to the given sinks instead
+    /// of (or as well as) capturing them. Non-zero exit is an error, as for
+    /// [`execute_raw`](Self::execute_raw).
+    ///
+    /// See [`crate::redirect`].
+    async fn execute_redirected(
+        &self,
+        stdout: crate::redirect::OutputSink<'_>,
+        stderr: crate::redirect::OutputSink<'_>,
+    ) -> Result<crate::redirect::RedirectedOutput> {
+        let args = self.build_command_os_args();
+        self.get_executor()
+            .execute_command_os_redirected(args, stdout, stderr)
+            .await
+    }
+
+    /// [`execute_redirected`](Self::execute_redirected) without checking the
+    /// exit status.
+    async fn execute_redirected_unchecked(
+        &self,
+        stdout: crate::redirect::OutputSink<'_>,
+        stderr: crate::redirect::OutputSink<'_>,
+    ) -> Result<crate::redirect::RedirectedOutput> {
+        let args = self.build_command_os_args();
+        self.get_executor()
+            .execute_command_os_redirected_unchecked(args, stdout, stderr)
+            .await
+    }
+
     /// Append a single raw argument after all typed arguments, including paths.
     ///
     /// A raw flag after a typed `--` is a pathspec, not an option. For commands
@@ -757,6 +786,101 @@ impl CommandExecutor {
     pub async fn execute_command_os_unchecked(&self, args: Vec<OsString>) -> Result<CommandOutput> {
         let all_args = self.all_args(args);
         self.execute_command_unchecked_inner(&all_args).await
+    }
+
+    /// Spawn `git` with OS-native arguments, sending each output stream to
+    /// its sink. Non-zero exit codes become [`Error::CommandFailed`].
+    ///
+    /// See [`crate::redirect`].
+    pub async fn execute_command_os_redirected(
+        &self,
+        args: Vec<OsString>,
+        stdout: crate::redirect::OutputSink<'_>,
+        stderr: crate::redirect::OutputSink<'_>,
+    ) -> Result<crate::redirect::RedirectedOutput> {
+        let all_args = self.all_args(args);
+        let result = self
+            .execute_redirected_inner(&all_args, stdout, stderr)
+            .await?;
+        if !result.output.success {
+            let command = std::iter::once("git".into())
+                .chain(all_args.iter().map(|arg| arg.to_string_lossy()))
+                .collect::<Vec<_>>()
+                .join(" ");
+            return Err(Error::from_command_output(command, result.output));
+        }
+        Ok(result)
+    }
+
+    /// [`execute_command_os_redirected`](Self::execute_command_os_redirected)
+    /// without checking the exit status.
+    pub async fn execute_command_os_redirected_unchecked(
+        &self,
+        args: Vec<OsString>,
+        stdout: crate::redirect::OutputSink<'_>,
+        stderr: crate::redirect::OutputSink<'_>,
+    ) -> Result<crate::redirect::RedirectedOutput> {
+        let all_args = self.all_args(args);
+        self.execute_redirected_inner(&all_args, stdout, stderr)
+            .await
+    }
+
+    #[tracing::instrument(name = "git.command", skip_all, fields(
+        argument_count = all_args.len(),
+        timeout_ms = self.timeout.map(|duration| duration.as_millis() as u64),
+        redirected = true,
+    ))]
+    async fn execute_redirected_inner(
+        &self,
+        all_args: &[OsString],
+        stdout: crate::redirect::OutputSink<'_>,
+        stderr: crate::redirect::OutputSink<'_>,
+    ) -> Result<crate::redirect::RedirectedOutput> {
+        trace!(
+            argument_count = all_args.len(),
+            "executing redirected git command"
+        );
+        let started = Instant::now();
+        let mut command = self.build_command(all_args);
+        let (stdout_stdio, stdout_target, stdout_probe) = stdout.prepare().map_err(Error::from)?;
+        let (stderr_stdio, stderr_target, stderr_probe) = stderr.prepare().map_err(Error::from)?;
+        command.stdout(stdout_stdio).stderr(stderr_stdio);
+        let input = match &self.stdin {
+            StdinMode::Bytes(bytes) => Some(bytes.as_slice()),
+            StdinMode::Null | StdinMode::Inherit => None,
+        };
+        let result = crate::execution::run_with_targets(
+            command,
+            input,
+            self.timeout,
+            self.cancellation.as_ref(),
+            self.output_limits,
+            self.cleanup_timeout,
+            stdout_target,
+            stderr_target,
+        )
+        .await;
+        match result {
+            Ok((output, counts)) => {
+                let redirected = crate::redirect::RedirectedOutput {
+                    output,
+                    stdout_written: stdout_probe.finish(counts.stdout),
+                    stderr_written: stderr_probe.finish(counts.stderr),
+                };
+                debug!(
+                    exit_code = redirected.output.exit_code,
+                    duration_ms = started.elapsed().as_millis() as u64,
+                    stdout_written = redirected.stdout_written,
+                    stderr_written = redirected.stderr_written,
+                    "redirected command completed"
+                );
+                Ok(redirected)
+            }
+            Err(e) => {
+                error!(category = e.category(), error = %e, duration_ms = started.elapsed().as_millis() as u64, "command failed");
+                Err(e)
+            }
+        }
     }
 
     fn all_args(&self, args: Vec<OsString>) -> Vec<OsString> {
