@@ -1008,3 +1008,143 @@ async fn cancellation_cleans_up_after_direct_child_exits_but_pipe_remains_open()
 async fn timeout_cleans_up_after_direct_child_exits_but_pipe_remains_open() {
     interrupted_after_parent_exits(false).await;
 }
+
+#[tokio::test]
+async fn timeout_with_stdout_redirected_to_a_file_reports_cleanup() {
+    use git_spawn::redirect::OutputSink;
+    let fixture = Fixture::new();
+    #[cfg(target_os = "linux")]
+    let _guard = ProcessGuard(fixture.path("parent.pid"));
+    let out_path = fixture.path("stdout.bin");
+    let file = std::fs::File::create(&out_path).unwrap();
+    let err = fixture
+        .executor()
+        .timeout(Duration::from_millis(250))
+        .execute_command_os_redirected_unchecked(
+            vec!["block".into()],
+            OutputSink::File(file),
+            OutputSink::Capture,
+        )
+        .await
+        .unwrap_err();
+    let failure = failure(err);
+    assert!(matches!(
+        failure.kind,
+        ExecutionFailureKind::TimedOut { .. }
+    ));
+    assert!(failure.stdout.is_empty());
+    assert_eq!(failure.stderr, b"err\xff");
+    assert!(failure.cleanup.direct_child_reaped);
+    assert_eq!(std::fs::read(&out_path).unwrap(), b"out\0");
+}
+
+#[tokio::test]
+async fn cancellation_with_stdout_redirected_to_a_writer_reaps_the_child() {
+    use git_spawn::redirect::OutputSink;
+    let fixture = Fixture::new();
+    #[cfg(target_os = "linux")]
+    let _guard = ProcessGuard(fixture.path("parent.pid"));
+    let token = CancellationToken::new();
+    let executor = fixture.executor().cancellation_token(token.clone());
+    let command = tokio::spawn(async move {
+        let mut sink: Vec<u8> = Vec::new();
+        let result = executor
+            .execute_command_os_redirected_unchecked(
+                vec!["block".into()],
+                OutputSink::Writer(&mut sink),
+                OutputSink::Capture,
+            )
+            .await;
+        (result, sink)
+    });
+    fixture.ready().await;
+    token.cancel();
+    let (result, sink) = tokio::time::timeout(Duration::from_secs(5), command)
+        .await
+        .expect("cancellation did not settle")
+        .unwrap();
+    let failure = failure(result.unwrap_err());
+    assert!(matches!(failure.kind, ExecutionFailureKind::Cancelled));
+    // Bytes read before cancellation went to the writer; any still in the
+    // pipe at cancellation are kept in the failure. Together they are all
+    // of git's output.
+    let mut delivered = sink.clone();
+    delivered.extend_from_slice(&failure.stdout);
+    assert_eq!(delivered, b"out\0");
+    assert_eq!(failure.stderr, b"err\xff");
+    assert!(failure.cleanup.direct_child_reaped);
+}
+
+#[tokio::test]
+async fn writer_failure_is_reported_and_the_child_is_reaped() {
+    use git_spawn::redirect::OutputSink;
+    use std::pin::Pin;
+    use std::task::{Context, Poll};
+
+    struct Broken;
+    impl tokio::io::AsyncWrite for Broken {
+        fn poll_write(
+            self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+            _: &[u8],
+        ) -> Poll<std::io::Result<usize>> {
+            Poll::Ready(Err(std::io::Error::other("disk full")))
+        }
+        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+        fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    let fixture = Fixture::new();
+    #[cfg(target_os = "linux")]
+    let _guard = ProcessGuard(fixture.path("parent.pid"));
+    let mut broken = Broken;
+    let err = fixture
+        .executor()
+        .execute_command_os_redirected_unchecked(
+            vec!["flood".into()],
+            OutputSink::Writer(&mut broken),
+            OutputSink::Null,
+        )
+        .await
+        .unwrap_err();
+    let failure = failure(err);
+    assert!(matches!(
+        failure.kind,
+        ExecutionFailureKind::Write {
+            stream: OutputStream::Stdout,
+            ..
+        }
+    ));
+    assert!(failure.cleanup.direct_child_reaped);
+}
+
+#[tokio::test]
+async fn redirected_streams_ignore_capture_limits_and_report_bytes_written() {
+    use git_spawn::redirect::OutputSink;
+    let fixture = Fixture::new();
+    let mut out: Vec<u8> = Vec::new();
+    let err_path = fixture.path("stderr.bin");
+    let result = fixture
+        .executor()
+        .output_limits(OutputLimits {
+            stdout: Some(16),
+            stderr: Some(16),
+        })
+        .execute_command_os_redirected(
+            vec!["finite-output".into()],
+            OutputSink::Writer(&mut out),
+            OutputSink::File(std::fs::File::create(&err_path).unwrap()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(out.len(), 8192 * 16);
+    assert_eq!(result.stdout_written, Some(8192 * 16));
+    assert_eq!(result.stderr_written, Some(8192 * 16));
+    assert_eq!(std::fs::metadata(&err_path).unwrap().len(), 8192 * 16);
+    assert!(result.output.stdout.is_empty());
+    assert!(result.output.stderr.is_empty());
+}

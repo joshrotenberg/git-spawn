@@ -16,7 +16,7 @@ use std::io;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::process::{Child, Command};
 use tokio::sync::Notify;
 use tokio::time::{Instant, sleep_until};
@@ -85,6 +85,7 @@ pub enum OutputStream {
 
 /// Why an execution stopped before normal pipe EOF and child completion.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum ExecutionFailureKind {
     /// A cancellation token was triggered.
     Cancelled,
@@ -101,6 +102,13 @@ pub enum ExecutionFailureKind {
     /// Reading one output pipe failed.
     Read {
         /// Pipe that failed.
+        stream: OutputStream,
+        /// OS error without output contents.
+        message: String,
+    },
+    /// Copying one output pipe into a caller-supplied writer failed.
+    Write {
+        /// Pipe whose destination failed.
         stream: OutputStream,
         /// OS error without output contents.
         message: String,
@@ -229,6 +237,7 @@ impl ExecutionFailure {
             ExecutionFailureKind::TimedOut { .. } => "timed out",
             ExecutionFailureKind::Input { .. } => "stdin failure",
             ExecutionFailureKind::Read { .. } => "output read failure",
+            ExecutionFailureKind::Write { .. } => "output write failure",
             ExecutionFailureKind::CaptureLimit { .. } => "output limit exceeded",
             ExecutionFailureKind::Wait { .. } => "child wait failure",
             ExecutionFailureKind::Containment { .. } => "process containment failure",
@@ -320,16 +329,70 @@ impl Drop for OwnedChild {
     }
 }
 
+/// Where the run loop sends one output stream.
+pub(crate) enum StreamTarget<'a> {
+    /// Read the pipe into memory, subject to [`OutputLimits`].
+    Capture,
+    /// The child was given its own destination; there is no pipe to read.
+    Child,
+    /// Copy the pipe into this writer as bytes arrive.
+    Writer(&'a mut (dyn AsyncWrite + Send + Unpin)),
+}
+
+impl StreamTarget<'_> {
+    fn writer(&mut self) -> Option<&mut (dyn AsyncWrite + Send + Unpin)> {
+        match self {
+            StreamTarget::Writer(writer) => Some(&mut **writer),
+            _ => None,
+        }
+    }
+}
+
+/// Bytes copied into caller-supplied writers.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct WriterCounts {
+    pub(crate) stdout: u64,
+    pub(crate) stderr: u64,
+}
+
 /// Run a configured command, concurrently writing stdin and draining both
 /// pipes. The timeout spans stdin, pipe EOF and the direct-child wait.
 pub(crate) async fn run(
-    mut command: Command,
+    command: Command,
     input: Option<&[u8]>,
     timeout: Option<Duration>,
     cancellation: Option<&CancellationToken>,
     limits: OutputLimits,
     cleanup_timeout: Duration,
 ) -> Result<CommandOutput> {
+    run_with_targets(
+        command,
+        input,
+        timeout,
+        cancellation,
+        limits,
+        cleanup_timeout,
+        StreamTarget::Capture,
+        StreamTarget::Capture,
+    )
+    .await
+    .map(|(output, _)| output)
+}
+
+/// [`run`] with each output stream captured, left to the child, or copied
+/// into a writer. A stream not captured ignores its [`OutputLimits`] entry.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn run_with_targets(
+    mut command: Command,
+    input: Option<&[u8]>,
+    timeout: Option<Duration>,
+    cancellation: Option<&CancellationToken>,
+    limits: OutputLimits,
+    cleanup_timeout: Duration,
+    mut stdout_target: StreamTarget<'_>,
+    mut stderr_target: StreamTarget<'_>,
+) -> Result<(CommandOutput, WriterCounts)> {
+    let mut written = WriterCounts::default();
     let started = Instant::now();
     let deadline = timeout
         .map(|duration| {
@@ -382,14 +445,27 @@ pub(crate) async fn run(
         }
     }
 
-    let mut stdout = owned.child.stdout.take().expect("stdout must be piped");
-    let mut stderr = owned.child.stderr.take().expect("stderr must be piped");
+    let mut stdout = owned.child.stdout.take();
+    let mut stderr = owned.child.stderr.take();
+    debug_assert_eq!(
+        stdout.is_none(),
+        matches!(stdout_target, StreamTarget::Child)
+    );
+    debug_assert_eq!(
+        stderr.is_none(),
+        matches!(stderr_target, StreamTarget::Child)
+    );
     let mut stdin = owned.child.stdin.take();
     let input = input.unwrap_or_default();
     let mut input_pos = 0;
     let mut out = Vec::new();
     let mut err = Vec::new();
-    let mut capture = CaptureReport::default();
+    let mut capture = CaptureReport {
+        // A stream the child writes directly has no pipe to drain.
+        stdout_pipe_eof: stdout.is_none(),
+        stderr_pipe_eof: stderr.is_none(),
+        ..CaptureReport::default()
+    };
     let mut status = None;
     let failure_kind = loop {
         if status.is_some() && capture.stdout_pipe_eof && capture.stderr_pipe_eof && stdin.is_none()
@@ -409,11 +485,16 @@ pub(crate) async fn run(
         tokio::select! {
             _ = wait_for_cancellation(cancellation) => break Some(ExecutionFailureKind::Cancelled),
             _ = wait_for_deadline(deadline) => break Some(ExecutionFailureKind::TimedOut { timeout: timeout.expect("deadline has timeout") }),
-            read = stdout.read(&mut out_buf), if !capture.stdout_pipe_eof => {
+            read = read_pipe(&mut stdout, &mut out_buf), if !capture.stdout_pipe_eof => {
                 match read {
                     Ok(0) => capture.stdout_pipe_eof = true,
                     Ok(n) => {
-                        if let Some(kind) = append_limited(&mut out, &out_buf[..n], limits.stdout, OutputStream::Stdout) {
+                        if let Some(writer) = stdout_target.writer() {
+                            if let Err(e) = writer.write_all(&out_buf[..n]).await {
+                                break Some(ExecutionFailureKind::Write { stream: OutputStream::Stdout, message: e.to_string() });
+                            }
+                            written.stdout += n as u64;
+                        } else if let Some(kind) = append_limited(&mut out, &out_buf[..n], limits.stdout, OutputStream::Stdout) {
                             capture.stdout_truncated = true;
                             break Some(kind);
                         }
@@ -421,11 +502,16 @@ pub(crate) async fn run(
                     Err(e) => break Some(ExecutionFailureKind::Read { stream: OutputStream::Stdout, message: e.to_string() }),
                 }
             }
-            read = stderr.read(&mut err_buf), if !capture.stderr_pipe_eof => {
+            read = read_pipe(&mut stderr, &mut err_buf), if !capture.stderr_pipe_eof => {
                 match read {
                     Ok(0) => capture.stderr_pipe_eof = true,
                     Ok(n) => {
-                        if let Some(kind) = append_limited(&mut err, &err_buf[..n], limits.stderr, OutputStream::Stderr) {
+                        if let Some(writer) = stderr_target.writer() {
+                            if let Err(e) = writer.write_all(&err_buf[..n]).await {
+                                break Some(ExecutionFailureKind::Write { stream: OutputStream::Stderr, message: e.to_string() });
+                            }
+                            written.stderr += n as u64;
+                        } else if let Some(kind) = append_limited(&mut err, &err_buf[..n], limits.stderr, OutputStream::Stderr) {
                             capture.stderr_truncated = true;
                             break Some(kind);
                         }
@@ -478,17 +564,20 @@ pub(crate) async fn run(
                     cleanup.wait_timed_out = !owned.reaped;
                     break;
                 }
-                read = stdout.read(&mut out_buf), if !out_finished => {
+                read = read_pipe(&mut stdout, &mut out_buf), if !out_finished => {
                     match read {
                         Ok(0) => {
                             capture.stdout_pipe_eof = true;
                             out_finished = true;
                         }
+                        // Bytes drained after an interruption are not copied
+                        // into a writer: they are kept in the failure's
+                        // captured bytes instead, so nothing is lost.
                         Ok(n) => capture.stdout_truncated |= append_partial(&mut out, &out_buf[..n], limits.stdout),
                         Err(_) => out_finished = true,
                     }
                 }
-                read = stderr.read(&mut err_buf), if !err_finished => {
+                read = read_pipe(&mut stderr, &mut err_buf), if !err_finished => {
                     match read {
                         Ok(0) => {
                             capture.stderr_pipe_eof = true;
@@ -545,11 +634,57 @@ pub(crate) async fn run(
             }),
         });
     }
-    Ok(CommandOutput::from_process_output(std::process::Output {
-        status: status.expect("completed child has status"),
-        stdout: out,
-        stderr: err,
-    }))
+    let status = status.expect("completed child has status");
+    let flushed = match flush_target(&mut stdout_target, OutputStream::Stdout).await {
+        Ok(()) => flush_target(&mut stderr_target, OutputStream::Stderr).await,
+        Err(failed) => Err(failed),
+    };
+    if let Err((stream, error)) = flushed {
+        return Err(Error::Execution {
+            failure: Box::new(ExecutionFailure {
+                kind: ExecutionFailureKind::Write {
+                    stream,
+                    message: error.to_string(),
+                },
+                status: Some(ProcessStatus::from_exit_status(status)),
+                stdout: out,
+                stderr: err,
+                cleanup: CleanupReport {
+                    direct_child_reaped: true,
+                    ..CleanupReport::default()
+                },
+                capture,
+            }),
+        });
+    }
+    Ok((
+        CommandOutput::from_process_output(std::process::Output {
+            status,
+            stdout: out,
+            stderr: err,
+        }),
+        written,
+    ))
+}
+
+async fn flush_target(
+    target: &mut StreamTarget<'_>,
+    stream: OutputStream,
+) -> std::result::Result<(), (OutputStream, io::Error)> {
+    match target.writer() {
+        Some(writer) => writer.flush().await.map_err(|error| (stream, error)),
+        None => Ok(()),
+    }
+}
+
+async fn read_pipe<R: AsyncRead + Unpin>(
+    pipe: &mut Option<R>,
+    buf: &mut [u8],
+) -> io::Result<usize> {
+    match pipe {
+        Some(pipe) => pipe.read(buf).await,
+        None => pending().await,
+    }
 }
 
 fn append_limited(

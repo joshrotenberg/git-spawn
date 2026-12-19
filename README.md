@@ -401,6 +401,29 @@ fully controlled environment, `.env_clear()` starts from nothing and
 also available on `CommandDefaults`, so a `Repository` can apply them to every
 command. See the `git_spawn::env` module for the exact list.
 
+Large outputs can bypass memory entirely. `execute_redirected(stdout, stderr)`
+takes an `OutputSink` per stream: `File` hands the file to Git directly,
+`Writer` copies each chunk into an async writer, `Null` discards, and
+`Capture` keeps the default. Redirected streams ignore `OutputLimits`, and
+timeouts, cancellation, and process-tree cleanup behave as usual:
+
+```rust,no_run
+use git_spawn::redirect::OutputSink;
+use git_spawn::{GitCommand, Repository};
+
+# async fn write_diff() -> git_spawn::Result<()> {
+let repo = Repository::open("/repo")?;
+let file = std::fs::File::create("/tmp/change.diff")?;
+let result = repo
+    .diff()
+    .args(["--binary", "HEAD~1", "HEAD"])
+    .execute_redirected(OutputSink::File(file), OutputSink::Capture)
+    .await?;
+assert_eq!(result.output.stdout.len(), 0);
+# Ok(())
+# }
+```
+
 Keep a clone of the cancellation token in the caller. Request cancellation with
 `cancel()`, then await execution to receive `Error::Execution { failure }`.
 That failure identifies cancellation, timeout, input/read failure, or a capture

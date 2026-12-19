@@ -131,6 +131,7 @@ pub mod env;
 pub mod error;
 pub mod execution;
 pub mod output;
+pub mod redirect;
 pub use command::StdinMode;
 pub use execution::{
     CancellationToken, CaptureReport, CleanupReport, ExecutionFailure, ExecutionFailureKind,
