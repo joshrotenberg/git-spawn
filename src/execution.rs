@@ -283,10 +283,10 @@ impl OwnedChild {
     fn terminate_tree(&self) -> TerminationOutcome {
         #[cfg(windows)]
         {
-            return match &self.job {
+            match &self.job {
                 Some(job) => job.terminate(),
                 None => TerminationOutcome::Unavailable,
-            };
+            }
         }
         #[cfg(unix)]
         {
