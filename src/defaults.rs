@@ -54,6 +54,7 @@ pub struct CommandDefaults {
     env_base: EnvironmentBase,
     git_program: Option<PathBuf>,
     assumed_git_version: Option<GitVersion>,
+    runner: Option<crate::runner::SharedRunner>,
 }
 
 impl std::fmt::Debug for CommandDefaults {
@@ -66,6 +67,7 @@ impl std::fmt::Debug for CommandDefaults {
             .field("env_base", &self.env_base)
             .field("has_git_program", &self.git_program.is_some())
             .field("assumed_git_version", &self.assumed_git_version)
+            .field("has_runner", &self.runner.is_some())
             .finish()
     }
 }
@@ -120,6 +122,14 @@ impl CommandDefaults {
     #[must_use]
     pub fn assume_git_version(mut self, version: GitVersion) -> Self {
         self.assumed_git_version = Some(version);
+        self
+    }
+
+    /// Run every command through `runner` unless it sets its own.
+    /// See [`crate::runner`].
+    #[must_use]
+    pub fn runner(mut self, runner: impl Into<crate::runner::SharedRunner>) -> Self {
+        self.runner = Some(runner.into());
         self
     }
 
@@ -212,6 +222,9 @@ impl CommandDefaults {
         if other.assumed_git_version.is_some() {
             self.assumed_git_version = other.assumed_git_version;
         }
+        if other.runner.is_some() {
+            self.runner.clone_from(&other.runner);
+        }
         self
     }
 
@@ -241,6 +254,13 @@ impl CommandDefaults {
             && self.env_base == EnvironmentBase::Inherit
             && self.git_program.is_none()
             && self.assumed_git_version.is_none()
+            && self.runner.is_none()
+    }
+
+    /// The runner these defaults select, if any.
+    #[must_use]
+    pub fn get_runner(&self) -> Option<&crate::runner::SharedRunner> {
+        self.runner.as_ref()
     }
 
     /// The git binary these defaults select, if any.
@@ -261,8 +281,8 @@ impl CommandDefaults {
     /// Because the defaults are inserted at the front, values already on the
     /// executor (and values added later) still come after them, whatever the
     /// call order. The executor keeps the more restrictive of the two
-    /// environment bases, and its own git program and assumed version win
-    /// over the defaults'.
+    /// environment bases, and its own git program, assumed version and
+    /// runner win over the defaults'.
     pub fn apply_to(&self, executor: &mut CommandExecutor) {
         executor.restrict_env_base(self.env_base);
         executor
@@ -274,6 +294,9 @@ impl CommandDefaults {
         }
         if executor.assumed_git_version.is_none() {
             executor.assumed_git_version = self.assumed_git_version;
+        }
+        if executor.runner.is_none() {
+            executor.runner.clone_from(&self.runner);
         }
     }
 }
