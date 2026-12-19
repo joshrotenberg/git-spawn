@@ -325,6 +325,17 @@ let out = command
 # }
 ```
 
+### Pinned repositories
+
+`Repository::open` is a structural check: commands run in the working tree and
+Git follows whatever its `.git` file points at. When another process can edit
+the working tree (an agent, a build), pin the handle instead.
+`Repository::open_pinned(path)` (or `repo.pin()`) resolves the git directory,
+common directory, and working tree once with `rev-parse`, and every command
+built from the handle then passes `--git-dir` and `--work-tree` explicitly. The
+resolved `PinnedLocation` can be stored and turned back into a handle with
+`Repository::from_pinned` without trusting the `.git` file again.
+
 ### Repository-wide defaults
 
 A `Repository` can carry `CommandDefaults`: Git-global arguments and

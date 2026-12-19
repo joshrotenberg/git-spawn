@@ -61,6 +61,7 @@ use crate::command::{
 };
 use crate::defaults::CommandDefaults;
 use crate::error::{Error, Result};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 /// Cheap structural check for whether `path` is itself a git directory,
@@ -71,12 +72,73 @@ fn looks_like_git_dir(path: &Path) -> bool {
     path.join("HEAD").is_file() && path.join("objects").is_dir() && path.join("refs").is_dir()
 }
 
+/// Resolved locations a pinned [`Repository`] passes to every command.
+///
+/// Obtain one from [`Repository::pin`] or [`Repository::open_pinned`], record
+/// it, and rebuild the handle later with [`Repository::from_pinned`] without
+/// trusting the working tree's `.git` file again.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub struct PinnedLocation {
+    /// Absolute git directory. For a linked worktree this is its private
+    /// `.git/worktrees/<name>` directory.
+    pub git_dir: PathBuf,
+    /// Absolute common directory shared by every working tree.
+    pub common_dir: PathBuf,
+    /// Absolute top of the working tree, or `None` for a bare repository.
+    pub work_tree: Option<PathBuf>,
+}
+
+impl PinnedLocation {
+    /// Build a location from paths recorded earlier.
+    #[must_use]
+    pub fn new(
+        git_dir: impl Into<PathBuf>,
+        common_dir: impl Into<PathBuf>,
+        work_tree: Option<PathBuf>,
+    ) -> Self {
+        Self {
+            git_dir: git_dir.into(),
+            common_dir: common_dir.into(),
+            work_tree,
+        }
+    }
+
+    /// Ordered global arguments that pin a command to this location.
+    fn global_args(&self) -> Vec<OsString> {
+        let mut args = vec![
+            OsString::from("--git-dir"),
+            self.git_dir.clone().into_os_string(),
+        ];
+        if let Some(work_tree) = &self.work_tree {
+            args.push(OsString::from("--work-tree"));
+            args.push(work_tree.clone().into_os_string());
+        }
+        args
+    }
+}
+
 /// A handle to a git working tree or bare repository.
 ///
 /// Construction does not spawn `git`. [`Repository::open`] only verifies that
 /// a `.git` directory (or file, for worktrees/submodules) exists at the
 /// path, or that the path itself looks like a git directory (a bare
 /// repository).
+///
+/// # Untrusted working trees
+///
+/// An unpinned handle runs every command with the working tree as its
+/// current directory, and Git follows whatever the working tree's `.git`
+/// file (or a nested `.git` below it) points at. When another process can
+/// edit the working tree, that file can be rewritten to point at a
+/// different repository whose config runs commands. [`Repository::open`] is
+/// a structural check and does not defend against this.
+///
+/// A *pinned* handle ([`Repository::open_pinned`], [`Repository::pin`],
+/// [`Repository::from_pinned`]) resolves the git directory once and passes
+/// `--git-dir` and `--work-tree` explicitly to every command it builds, so
+/// later changes to `.git` files are ignored.
 ///
 /// A repository can carry [`CommandDefaults`]: Git-global arguments and
 /// environment updates that every command built from it inherits. See
@@ -85,6 +147,7 @@ fn looks_like_git_dir(path: &Path) -> bool {
 pub struct Repository {
     path: PathBuf,
     defaults: CommandDefaults,
+    pinned: Option<PinnedLocation>,
 }
 
 impl Repository {
@@ -111,7 +174,111 @@ impl Repository {
         Self {
             path: path.into(),
             defaults: CommandDefaults::default(),
+            pinned: None,
         }
+    }
+
+    /// Open the repository at `path` and pin it to its resolved git
+    /// directory. Equivalent to [`Repository::open`] followed by
+    /// [`Repository::pin`].
+    pub async fn open_pinned(path: impl Into<PathBuf>) -> Result<Self> {
+        Self::open(path)?.pin().await
+    }
+
+    /// Resolve this handle's git directory, common directory and working
+    /// tree once, and return a handle pinned to them.
+    ///
+    /// Runs `git rev-parse` in this handle's path, with its defaults, and
+    /// trusts the `.git` file as it is now. Every command built from the
+    /// returned handle passes `--git-dir` (and `--work-tree`, unless the
+    /// repository is bare) explicitly. The returned handle's
+    /// [`path`](Self::path) is the resolved working tree top, or the git
+    /// directory for a bare repository.
+    ///
+    /// Resolving an already pinned handle re-resolves through the pinned
+    /// locations, which returns the same locations.
+    ///
+    /// Requires Git 2.31 or later for `--path-format=absolute`.
+    pub async fn pin(&self) -> Result<Self> {
+        let output = self
+            .rev_parse()
+            .args([
+                "--is-bare-repository",
+                "--is-inside-work-tree",
+                "--absolute-git-dir",
+                "--path-format=absolute",
+                "--git-common-dir",
+            ])
+            .execute_raw()
+            .await?;
+        let lines = output_lines(&output.stdout);
+        let [is_bare, inside_work_tree, git_dir, common_dir] = lines.as_slice() else {
+            return Err(Error::parse_error(format!(
+                "expected 4 lines from rev-parse, got {}",
+                lines.len()
+            )));
+        };
+        let is_bare = is_bare.to_str() == Some("true");
+        let inside_work_tree = inside_work_tree.to_str() == Some("true");
+        let git_dir = PathBuf::from(git_dir);
+        let common_dir = PathBuf::from(common_dir);
+
+        let work_tree = if !is_bare && inside_work_tree {
+            let output = self
+                .rev_parse()
+                .arg("--show-toplevel")
+                .execute_raw()
+                .await?;
+            let lines = output_lines(&output.stdout);
+            let [top] = lines.as_slice() else {
+                return Err(Error::parse_error(
+                    "expected 1 line from rev-parse --show-toplevel",
+                ));
+            };
+            Some(PathBuf::from(top))
+        } else {
+            None
+        };
+
+        Ok(
+            Self::from_pinned(PinnedLocation::new(git_dir, common_dir, work_tree))
+                .with_defaults(self.defaults.clone()),
+        )
+    }
+
+    /// Build a pinned handle from locations recorded earlier, without
+    /// running `git` or reading any `.git` file.
+    ///
+    /// The handle's [`path`](Self::path) is the working tree, or the git
+    /// directory for a bare repository.
+    #[must_use]
+    pub fn from_pinned(location: PinnedLocation) -> Self {
+        let path = location
+            .work_tree
+            .clone()
+            .unwrap_or_else(|| location.git_dir.clone());
+        Self {
+            pinned: Some(location),
+            ..Self::new_unchecked(path)
+        }
+    }
+
+    /// The pinned locations, or `None` for an unpinned handle.
+    #[must_use]
+    pub fn pinned(&self) -> Option<&PinnedLocation> {
+        self.pinned.as_ref()
+    }
+
+    /// The resolved git directory of a pinned handle.
+    #[must_use]
+    pub fn resolved_git_dir(&self) -> Option<&Path> {
+        self.pinned.as_ref().map(|p| p.git_dir.as_path())
+    }
+
+    /// The resolved common directory of a pinned handle.
+    #[must_use]
+    pub fn resolved_common_dir(&self) -> Option<&Path> {
+        self.pinned.as_ref().map(|p| p.common_dir.as_path())
     }
 
     /// Replace the [`CommandDefaults`] that every command built from this
@@ -151,9 +318,18 @@ impl Repository {
     /// Every accessor on [`Repository`] uses this. Call it directly for a
     /// command constructed through its own constructor, such as
     /// [`SymbolicRefCommand::read`].
+    ///
+    /// For a pinned handle, `--git-dir` and `--work-tree` are inserted first,
+    /// ahead of the defaults and any global arguments already on the command.
     pub fn scope_command<'c, C: GitCommand>(&self, command: &'c mut C) -> &'c mut C {
         command.current_dir(&self.path);
         command.with_defaults(&self.defaults);
+        if let Some(pinned) = &self.pinned {
+            command
+                .get_executor_mut()
+                .global_args
+                .splice(0..0, pinned.global_args());
+        }
         command
     }
 
@@ -168,9 +344,13 @@ impl Repository {
     ///
     /// This is a structural filesystem query. A linked worktree's `.git`
     /// file is returned without resolving it; use `rev-parse` to query Git's
-    /// resolved repository directories.
+    /// resolved repository directories. A pinned handle returns its resolved
+    /// git directory.
     #[must_use]
     pub fn git_dir(&self) -> PathBuf {
+        if let Some(pinned) = &self.pinned {
+            return pinned.git_dir.clone();
+        }
         let dotgit = self.path.join(".git");
         if !dotgit.exists() && looks_like_git_dir(&self.path) {
             self.path.clone()
@@ -672,6 +852,29 @@ impl Repository {
         self.scope_command(&mut command);
         command
     }
+}
+
+/// Split stdout into lines as OS strings, without a lossy UTF-8 conversion
+/// on Unix.
+fn output_lines(stdout: &[u8]) -> Vec<OsString> {
+    stdout
+        .split(|&b| b == b'\n')
+        .map(|line| line.strip_suffix(b"\r").unwrap_or(line))
+        .filter(|line| !line.is_empty())
+        .map(bytes_to_os_string)
+        .collect()
+}
+
+#[cfg(unix)]
+fn bytes_to_os_string(bytes: &[u8]) -> OsString {
+    use std::os::unix::ffi::OsStrExt;
+    std::ffi::OsStr::from_bytes(bytes).to_owned()
+}
+
+#[cfg(not(unix))]
+fn bytes_to_os_string(bytes: &[u8]) -> OsString {
+    // Git for Windows prints paths as UTF-8.
+    OsString::from(String::from_utf8_lossy(bytes).into_owned())
 }
 
 #[cfg(test)]
