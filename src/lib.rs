@@ -114,6 +114,12 @@
 //! `stdout`, `stderr`, and exit code so you can present a good error message
 //! or retry.
 //!
+//! [`Error::kind`] classifies any error into a [`GitFailureKind`]
+//! (`NotARepository`, `NotAuthenticated`, `RemoteUnreachable`, `Conflict`,
+//! `TimedOut`, ...), with [`Error::hint`] for a short suggestion. Git
+//! failures are classified from git's English messages; see [`failure`] for
+//! the mapping and [`GitCommand::c_locale`] for running under `LC_ALL=C`.
+//!
 //! ## Positional arguments that look like options
 //!
 //! Typed builder methods that take a ref, revision, branch, tag, remote, URL
@@ -152,6 +158,7 @@ pub mod defaults;
 pub mod env;
 pub mod error;
 pub mod execution;
+pub mod failure;
 pub mod output;
 pub mod redirect;
 pub use command::StdinMode;
@@ -237,4 +244,5 @@ pub use command::{
 pub use defaults::CommandDefaults;
 pub use env::EnvironmentBase;
 pub use error::{Error, Result};
+pub use failure::GitFailureKind;
 pub use repo::{PinnedLocation, Repository};
