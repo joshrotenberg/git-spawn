@@ -133,6 +133,11 @@ impl GitCommand for ShowRefCommand {
         &mut self.executor
     }
 
+    /// Git 2.43 for [`exists`](Self::exists) (`--exists`).
+    fn required_git_version(&self) -> Option<crate::GitVersion> {
+        self.exists.then_some(crate::GitVersion::new(2, 43, 0))
+    }
+
     fn validate_arguments(&self) -> crate::error::Result<()> {
         use crate::command::check_each;
         check_each("ref pattern", &self.patterns)?;

@@ -88,6 +88,11 @@ impl GitCommand for MergeTreeCommand {
         &mut self.executor
     }
 
+    /// Git 2.38 for [`write_tree`](Self::write_tree) (`--write-tree`).
+    fn required_git_version(&self) -> Option<crate::GitVersion> {
+        self.write_tree.then_some(crate::GitVersion::new(2, 38, 0))
+    }
+
     fn validate_arguments(&self) -> crate::error::Result<()> {
         use crate::command::check_optional;
         check_optional("merge base", &self.base)?;
@@ -131,6 +136,9 @@ impl GitCommand for MergeTreeCommand {
         // `--write-tree` exits 1 for a completed merge with conflicts while
         // still emitting the result tree and conflict details.
         self.validate_arguments()?;
+        self.executor
+            .check_git_version(self.required_git_version())
+            .await?;
         let output = self
             .executor
             .execute_command_os_checked_by(self.build_command_os_args(), |output| {

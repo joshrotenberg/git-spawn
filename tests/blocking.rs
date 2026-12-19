@@ -228,6 +228,7 @@ esac
             CommandExecutor::new()
                 .cwd(self.dir.path())
                 .with_env("PATH", path)
+                .assume_git_version(git_spawn::GitVersion::new(2, 99, 0))
                 .with_env("GIT_SPAWN_TEST_READY", self.path("ready"))
                 .with_env("GIT_SPAWN_TEST_DESCENDANT_PID", self.path("descendant.pid"))
         }

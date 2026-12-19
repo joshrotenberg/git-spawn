@@ -32,7 +32,9 @@
 
 use crate::command::CommandExecutor;
 use crate::env::EnvironmentBase;
+use crate::git_binary::GitVersion;
 use std::ffi::{OsStr, OsString};
+use std::path::PathBuf;
 
 /// Path used for `core.hooksPath` by [`CommandDefaults::no_hooks`].
 ///
@@ -50,6 +52,8 @@ pub struct CommandDefaults {
     global_args: Vec<OsString>,
     env: Vec<(OsString, Option<OsString>)>,
     env_base: EnvironmentBase,
+    git_program: Option<PathBuf>,
+    assumed_git_version: Option<GitVersion>,
 }
 
 impl std::fmt::Debug for CommandDefaults {
@@ -60,6 +64,8 @@ impl std::fmt::Debug for CommandDefaults {
             .field("global_argument_count", &self.global_args.len())
             .field("environment_update_count", &self.env.len())
             .field("env_base", &self.env_base)
+            .field("has_git_program", &self.git_program.is_some())
+            .field("assumed_git_version", &self.assumed_git_version)
             .finish()
     }
 }
@@ -99,6 +105,22 @@ impl CommandDefaults {
     #[must_use]
     pub fn c_locale(self) -> Self {
         self.env("LC_ALL", "C")
+    }
+
+    /// Run this git binary (absolute path) unless a command sets its own.
+    /// See [`crate::git_binary`].
+    #[must_use]
+    pub fn git_program(mut self, program: impl Into<PathBuf>) -> Self {
+        self.git_program = Some(program.into());
+        self
+    }
+
+    /// Treat git as `version` instead of probing it, unless a command sets
+    /// its own. Meant for tests with a fake git.
+    #[must_use]
+    pub fn assume_git_version(mut self, version: GitVersion) -> Self {
+        self.assumed_git_version = Some(version);
+        self
     }
 
     /// Add one raw Git-global argument, placed before the subcommand.
@@ -184,6 +206,12 @@ impl CommandDefaults {
         self.global_args.extend(other.global_args.iter().cloned());
         self.env.extend(other.env.iter().cloned());
         self.env_base = self.env_base.max(other.env_base);
+        if other.git_program.is_some() {
+            self.git_program.clone_from(&other.git_program);
+        }
+        if other.assumed_git_version.is_some() {
+            self.assumed_git_version = other.assumed_git_version;
+        }
         self
     }
 
@@ -211,6 +239,20 @@ impl CommandDefaults {
         self.global_args.is_empty()
             && self.env.is_empty()
             && self.env_base == EnvironmentBase::Inherit
+            && self.git_program.is_none()
+            && self.assumed_git_version.is_none()
+    }
+
+    /// The git binary these defaults select, if any.
+    #[must_use]
+    pub fn get_git_program(&self) -> Option<&std::path::Path> {
+        self.git_program.as_deref()
+    }
+
+    /// The git version these defaults assume, if any.
+    #[must_use]
+    pub fn get_assumed_git_version(&self) -> Option<GitVersion> {
+        self.assumed_git_version
     }
 
     /// Insert these defaults ahead of the executor's existing global
@@ -219,13 +261,20 @@ impl CommandDefaults {
     /// Because the defaults are inserted at the front, values already on the
     /// executor (and values added later) still come after them, whatever the
     /// call order. The executor keeps the more restrictive of the two
-    /// environment bases.
+    /// environment bases, and its own git program and assumed version win
+    /// over the defaults'.
     pub fn apply_to(&self, executor: &mut CommandExecutor) {
         executor.restrict_env_base(self.env_base);
         executor
             .global_args
             .splice(0..0, self.global_args.iter().cloned());
         executor.env.splice(0..0, self.env.iter().cloned());
+        if executor.git_program.is_none() {
+            executor.git_program.clone_from(&self.git_program);
+        }
+        if executor.assumed_git_version.is_none() {
+            executor.assumed_git_version = self.assumed_git_version;
+        }
     }
 }
 

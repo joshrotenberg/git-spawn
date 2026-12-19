@@ -108,10 +108,11 @@
 use crate::env::EnvironmentBase;
 use crate::error::{Error, Result};
 use crate::execution::{CancellationToken, OutputLimits};
+use crate::git_binary::GitVersion;
 pub use crate::output::{CommandOutput, ProcessStatus};
 use async_trait::async_trait;
 use std::ffi::{OsStr, OsString};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 use tokio::process::Command as TokioCommand;
@@ -244,12 +245,38 @@ pub trait GitCommand {
         Ok(())
     }
 
+    /// The oldest git release this command's current settings need, when
+    /// that is newer than [`MINIMUM_GIT_VERSION`](crate::git_binary::MINIMUM_GIT_VERSION).
+    ///
+    /// Execution returns [`Error::UnsupportedVersion`] without running the
+    /// command when the resolved git is older. See [`crate::git_binary`].
+    fn required_git_version(&self) -> Option<GitVersion> {
+        None
+    }
+
+    /// Run this command with a specific git binary (absolute path) instead
+    /// of looking one up. See [`crate::git_binary`].
+    fn git_program(&mut self, program: impl Into<PathBuf>) -> &mut Self {
+        self.get_executor_mut().git_program = Some(program.into());
+        self
+    }
+
+    /// Treat the git binary as this version instead of probing
+    /// `git --version`. Meant for tests with a fake git.
+    fn assume_git_version(&mut self, version: GitVersion) -> &mut Self {
+        self.get_executor_mut().assumed_git_version = Some(version);
+        self
+    }
+
     /// Spawn `git` with the given arguments and return the raw output.
     ///
     /// Command implementations call this from `execute()` and then decode
     /// stdout into their typed output.
     async fn execute_raw(&self) -> Result<CommandOutput> {
         self.validate_arguments()?;
+        self.get_executor()
+            .check_git_version(self.required_git_version())
+            .await?;
         let args = self.build_command_os_args();
         self.get_executor().execute_command_os(args).await
     }
@@ -265,6 +292,9 @@ pub trait GitCommand {
     /// when every non-zero status represents a command failure.
     async fn execute_raw_unchecked(&self) -> Result<CommandOutput> {
         self.validate_arguments()?;
+        self.get_executor()
+            .check_git_version(self.required_git_version())
+            .await?;
         let args = self.build_command_os_args();
         self.get_executor().execute_command_os_unchecked(args).await
     }
@@ -315,6 +345,9 @@ pub trait GitCommand {
         stderr: crate::redirect::OutputSink<'_>,
     ) -> Result<crate::redirect::RedirectedOutput> {
         self.validate_arguments()?;
+        self.get_executor()
+            .check_git_version(self.required_git_version())
+            .await?;
         let args = self.build_command_os_args();
         self.get_executor()
             .execute_command_os_redirected(args, stdout, stderr)
@@ -329,6 +362,9 @@ pub trait GitCommand {
         stderr: crate::redirect::OutputSink<'_>,
     ) -> Result<crate::redirect::RedirectedOutput> {
         self.validate_arguments()?;
+        self.get_executor()
+            .check_git_version(self.required_git_version())
+            .await?;
         let args = self.build_command_os_args();
         self.get_executor()
             .execute_command_os_redirected_unchecked(args, stdout, stderr)
@@ -614,6 +650,11 @@ pub struct CommandExecutor {
     pub output_limits: OutputLimits,
     /// Maximum time to await cleanup after interruption (default five seconds).
     pub cleanup_timeout: Duration,
+    /// Absolute path of the git binary to run; looked up when `None`.
+    /// See [`crate::git_binary`].
+    pub git_program: Option<PathBuf>,
+    /// Version to assume for the git binary instead of probing it.
+    pub assumed_git_version: Option<GitVersion>,
 }
 
 impl Default for CommandExecutor {
@@ -629,6 +670,8 @@ impl Default for CommandExecutor {
             cancellation: None,
             output_limits: OutputLimits::default(),
             cleanup_timeout: Duration::from_secs(5),
+            git_program: None,
+            assumed_git_version: None,
         }
     }
 }
@@ -639,6 +682,8 @@ impl std::fmt::Debug for CommandExecutor {
             .field("global_argument_count", &self.global_args.len())
             .field("raw_argument_count", &self.raw_args.len())
             .field("has_cwd", &self.cwd.is_some())
+            .field("has_git_program", &self.git_program.is_some())
+            .field("assumed_git_version", &self.assumed_git_version)
             .field("environment_update_count", &self.env.len())
             .field("env_base", &self.env_base)
             .field("timeout", &self.timeout)
@@ -662,6 +707,49 @@ impl CommandExecutor {
     pub fn cwd(mut self, path: impl Into<PathBuf>) -> Self {
         self.cwd = Some(path.into());
         self
+    }
+
+    /// Builder: run this git binary (absolute path) instead of looking one
+    /// up. See [`crate::git_binary`].
+    #[must_use]
+    pub fn git_program(mut self, program: impl Into<PathBuf>) -> Self {
+        self.git_program = Some(program.into());
+        self
+    }
+
+    /// Builder: treat the git binary as `version` instead of probing it.
+    #[must_use]
+    pub fn assume_git_version(mut self, version: GitVersion) -> Self {
+        self.assumed_git_version = Some(version);
+        self
+    }
+
+    /// The absolute path of the git binary this executor would run.
+    ///
+    /// See [`crate::git_binary`] for the lookup rules.
+    pub fn resolved_git_program(&self) -> Result<PathBuf> {
+        crate::git_binary::resolve(self.git_program.as_deref(), &self.env)
+    }
+
+    /// The version of the git binary this executor would run: the assumed
+    /// version if set, else `git --version` (probed once per binary).
+    pub async fn git_version(&self) -> Result<GitVersion> {
+        match self.assumed_git_version {
+            Some(version) => Ok(version),
+            None => crate::git_binary::version_of(&self.resolved_git_program()?).await,
+        }
+    }
+
+    /// Resolve the binary and check it against the crate floor and
+    /// `required`.
+    pub(crate) async fn check_git_version(&self, required: Option<GitVersion>) -> Result<PathBuf> {
+        let program = self.resolved_git_program()?;
+        let version = match self.assumed_git_version {
+            Some(version) => version,
+            None => crate::git_binary::version_of(&program).await?,
+        };
+        crate::git_binary::check(version, required)?;
+        Ok(program)
     }
 
     /// Builder: set an environment variable.
@@ -973,7 +1061,8 @@ impl CommandExecutor {
             "executing redirected git command"
         );
         let started = Instant::now();
-        let mut command = self.build_command(all_args);
+        let program = self.check_git_version(None).await?;
+        let mut command = self.build_command(&program, all_args);
         let (stdout_stdio, stdout_target, stdout_probe) = stdout.prepare().map_err(Error::from)?;
         let (stderr_stdio, stderr_target, stderr_probe) = stderr.prepare().map_err(Error::from)?;
         command.stdout(stdout_stdio).stderr(stderr_stdio);
@@ -1035,6 +1124,7 @@ impl CommandExecutor {
         trace!(argument_count = all_args.len(), "executing git command");
 
         let started = Instant::now();
+        let program = self.check_git_version(None).await?;
         let input = match &self.stdin {
             StdinMode::Bytes(bytes) => Some(bytes.as_slice()),
             StdinMode::Null | StdinMode::Inherit => None,
@@ -1047,7 +1137,7 @@ impl CommandExecutor {
             #[cfg(feature = "blocking")]
             {
                 crate::blocking::run(
-                    self.build_std_command(all_args),
+                    self.build_std_command(&program, all_args),
                     input,
                     self.timeout,
                     self.cancellation.as_ref(),
@@ -1059,7 +1149,7 @@ impl CommandExecutor {
             unreachable!("blocking mode requires the blocking feature")
         } else {
             crate::execution::run(
-                self.build_command(all_args),
+                self.build_command(&program, all_args),
                 input,
                 self.timeout,
                 self.cancellation.as_ref(),
@@ -1097,8 +1187,8 @@ impl CommandExecutor {
     /// belt-and-suspenders guard:
     /// if the child handle is dropped without an explicit kill, the direct
     /// child is still terminated rather than leaked.
-    fn build_command(&self, all_args: &[OsString]) -> TokioCommand {
-        let mut cmd = TokioCommand::from(self.build_std_command(all_args));
+    fn build_command(&self, program: &Path, all_args: &[OsString]) -> TokioCommand {
+        let mut cmd = TokioCommand::from(self.build_std_command(program, all_args));
         cmd.kill_on_drop(true);
         cmd
     }
@@ -1106,8 +1196,12 @@ impl CommandExecutor {
     /// The configured subprocess as a [`std::process::Command`]: args, cwd,
     /// env, piped output, stdin policy and (on Unix) a new process group.
     /// Shared by the async and blocking paths.
-    pub(crate) fn build_std_command(&self, all_args: &[OsString]) -> std::process::Command {
-        let mut cmd = std::process::Command::new("git");
+    pub(crate) fn build_std_command(
+        &self,
+        program: &Path,
+        all_args: &[OsString],
+    ) -> std::process::Command {
+        let mut cmd = std::process::Command::new(program);
         cmd.args(all_args)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -1143,14 +1237,16 @@ impl CommandExecutor {
     }
 }
 
-/// Locate the `git` binary, returning [`Error::GitNotFound`] if missing.
+/// Locate the `git` binary commands would run with the parent's
+/// environment, returning [`Error::GitNotFound`] if missing.
 ///
-/// Commands don't call this on every execution — tokio's `Command::new("git")`
-/// reports spawn errors as [`Error::Io`], since a missing working directory
-/// can produce the same OS error as a missing executable. This helper is for callers
-/// that want to verify availability up front.
+/// Uses the same rules as command execution: [`GIT_SPAWN_GIT`] if set,
+/// otherwise the absolute entries of `PATH` (empty and relative entries are
+/// skipped). See [`crate::git_binary`].
+///
+/// [`GIT_SPAWN_GIT`]: crate::git_binary::GIT_SPAWN_GIT
 pub fn find_git() -> Result<PathBuf> {
-    which::which("git").map_err(|_| Error::GitNotFound)
+    crate::git_binary::resolve(None, &[])
 }
 
 /// Run `git --version` and return the raw version string.
