@@ -400,6 +400,15 @@ pub trait GitCommand {
         self
     }
 
+    /// Run git with `LC_ALL=C`, so its messages are untranslated English.
+    ///
+    /// [`Error::kind`] classifies failures from git's English messages; use
+    /// this when you rely on classification. It also affects other
+    /// locale-dependent output, such as `--date=format:` strings.
+    fn c_locale(&mut self) -> &mut Self {
+        self.env("LC_ALL", "C")
+    }
+
     /// Remove an inherited variable in this child only. Last update wins.
     fn env_remove(&mut self, key: impl Into<OsString>) -> &mut Self {
         self.get_executor_mut().env.push((key.into(), None));

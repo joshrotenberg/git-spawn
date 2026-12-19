@@ -325,6 +325,25 @@ let out = command
 # }
 ```
 
+### Failure kinds
+
+`Error::kind()` classifies any error into a `GitFailureKind`, so callers don't
+grep stderr themselves. Process failures (timeout, cancellation, capture
+limit) keep their own kinds; git failures are matched from git's English
+messages (mapping table in the `failure` module docs). Use `.c_locale()` or
+`CommandDefaults::c_locale()` (`LC_ALL=C`) when you rely on it.
+
+```rust
+use git_spawn::GitFailureKind;
+
+match repo.fetch().c_locale().execute().await {
+    Err(e) if e.kind() == GitFailureKind::NotAuthenticated => {
+        eprintln!("{}", e.hint().unwrap_or_default());
+    }
+    other => { other?; }
+}
+```
+
 ### Absence as a value
 
 Queries where git reports "not there" with a documented exit code return a

@@ -93,6 +93,14 @@ impl CommandDefaults {
             .env("GIT_TERMINAL_PROMPT", "0")
     }
 
+    /// Run every command with `LC_ALL=C`, so git's messages are
+    /// untranslated English and [`Error::kind`](crate::Error::kind) can
+    /// classify them. Also affects other locale-dependent output.
+    #[must_use]
+    pub fn c_locale(self) -> Self {
+        self.env("LC_ALL", "C")
+    }
+
     /// Add one raw Git-global argument, placed before the subcommand.
     #[must_use]
     pub fn global_arg(mut self, arg: impl AsRef<OsStr>) -> Self {
