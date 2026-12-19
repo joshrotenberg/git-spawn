@@ -17,7 +17,7 @@
 //! # }
 //! ```
 
-use crate::command::{CommandExecutor, GitCommand};
+use crate::command::{CommandExecutor, GitCommand, absent_on};
 use crate::error::Result;
 use async_trait::async_trait;
 
@@ -48,6 +48,9 @@ pub struct RevParseCommand {
     pub rev_args: Vec<String>,
     /// `--verify`.
     pub verify: bool,
+    /// `--quiet`: with `--verify`, exit 1 without a message for an invalid
+    /// name.
+    pub quiet: bool,
     /// `--abbrev-ref`.
     pub abbrev_ref: bool,
     /// `--short[=N]`.
@@ -83,6 +86,33 @@ impl RevParseCommand {
     pub fn verify(&mut self) -> &mut Self {
         self.verify = true;
         self
+    }
+
+    /// `--quiet`: with [`verify`](Self::verify), report an invalid name with
+    /// exit 1 and no message.
+    pub fn quiet(&mut self) -> &mut Self {
+        self.quiet = true;
+        self
+    }
+
+    /// Resolve one name to an object id, or `None` when it does not resolve.
+    ///
+    /// Runs `rev-parse --verify --quiet <name>` with this builder's other
+    /// settings (`--short`, `--abbrev-ref`, executor policies), replacing any
+    /// names added with [`arg_str`](Self::arg_str). Append `^{commit}` (or
+    /// another peel) to require an object type.
+    ///
+    /// Absence: exit 1 (the name does not resolve, or names a missing object
+    /// of the requested type) returns `Ok(None)`. Every other non-zero exit,
+    /// such as 128 outside a repository, and every timeout, cancellation or
+    /// capture-limit failure stays an `Err`. A `name` starting with `-` is
+    /// refused with [`Error::InvalidConfig`](crate::Error::InvalidConfig).
+    pub async fn resolve(&self, name: impl Into<String>) -> Result<Option<String>> {
+        let mut command = self.clone();
+        command.verify = true;
+        command.quiet = true;
+        command.rev_args = vec![name.into()];
+        absent_on(command.execute().await, &[1])
     }
 
     /// `--abbrev-ref`: print the short ref name.
@@ -185,6 +215,9 @@ impl GitCommand for RevParseCommand {
         let mut args = vec!["rev-parse".to_string()];
         if self.verify {
             args.push("--verify".into());
+        }
+        if self.quiet {
+            args.push("--quiet".into());
         }
         if self.abbrev_ref {
             args.push("--abbrev-ref".into());

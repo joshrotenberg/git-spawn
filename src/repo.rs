@@ -848,6 +848,66 @@ impl Repository {
         self.scoped(DiffFilesCommand::new())
     }
 
+    /// Resolve a name to an object id, or `None` when it does not resolve.
+    ///
+    /// Shorthand for [`RevParseCommand::resolve`]; exit 1 is absence, every
+    /// other failure is an `Err`.
+    pub async fn resolve(&self, name: impl Into<String>) -> Result<Option<String>> {
+        self.rev_parse().resolve(name).await
+    }
+
+    /// Return whether the local branch `refs/heads/<name>` exists.
+    ///
+    /// Shorthand for [`ShowRefCommand::execute_exists`]; exit 1 is absence,
+    /// every other failure is an `Err`.
+    pub async fn branch_exists(&self, name: &str) -> Result<bool> {
+        self.ref_exists(format!("refs/heads/{name}")).await
+    }
+
+    /// Return whether the tag `refs/tags/<name>` exists.
+    ///
+    /// Shorthand for [`ShowRefCommand::execute_exists`]; exit 1 is absence,
+    /// every other failure is an `Err`.
+    pub async fn tag_exists(&self, name: &str) -> Result<bool> {
+        self.ref_exists(format!("refs/tags/{name}")).await
+    }
+
+    /// Return whether the full ref name (`refs/...`) exists.
+    ///
+    /// Shorthand for [`ShowRefCommand::execute_exists`]; exit 1 is absence,
+    /// every other failure is an `Err`.
+    pub async fn ref_exists(&self, full_name: impl Into<String>) -> Result<bool> {
+        let mut command = self.show_ref();
+        command.pattern(full_name);
+        command.execute_exists().await
+    }
+
+    /// The fetch URL of a remote (with `insteadOf` rewrites applied), or
+    /// `None` when no remote has that name.
+    ///
+    /// Shorthand for [`RemoteCommand::execute_url`]; exit 2 is absence, every
+    /// other failure is an `Err`.
+    pub async fn remote_url(&self, name: impl Into<String>) -> Result<Option<String>> {
+        self.remote(RemoteCommand::get_url(name))
+            .execute_url()
+            .await
+    }
+
+    /// Return whether `ancestor` is an ancestor of (or equal to) `descendant`.
+    ///
+    /// Shorthand for [`MergeBaseCommand::execute_is_ancestor`]; exit 1 is
+    /// "no", every other failure (such as an unknown revision, exit 128) is an
+    /// `Err`.
+    pub async fn is_ancestor(
+        &self,
+        ancestor: impl Into<String>,
+        descendant: impl Into<String>,
+    ) -> Result<bool> {
+        let mut command = self.merge_base();
+        command.is_ancestor().commit(ancestor).commit(descendant);
+        command.execute_is_ancestor().await
+    }
+
     fn scoped<C: GitCommand>(&self, mut command: C) -> C {
         self.scope_command(&mut command);
         command

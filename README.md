@@ -325,6 +325,29 @@ let out = command
 # }
 ```
 
+### Absence as a value
+
+Queries where git reports "not there" with a documented exit code return a
+value instead of `Error::CommandFailed`. Any other exit, timeout,
+cancellation or capture-limit failure is still an `Err`.
+
+| Method | Absent when |
+|---|---|
+| `RevParseCommand::resolve`, `Repository::resolve` | exit 1 |
+| `ConfigCommand::execute_value_opt` / `execute_values` / `execute_bool` | exit 1 |
+| `RemoteCommand::execute_url`, `Repository::remote_url` | exit 2 |
+| `CatFileCommand::execute_exists` | exit 1 |
+| `MergeBaseCommand::execute_is_ancestor`, `Repository::is_ancestor` | exit 1 |
+| `SymbolicRefCommand::execute_target` | exit 1 |
+| `ShowRefCommand::execute_exists`, `Repository::{branch,tag,ref}_exists` | exit 1 |
+
+```rust
+if let Some(sha) = repo.resolve("origin/main").await? {
+    println!("origin/main is {sha}");
+}
+let url = repo.remote_url("upstream").await?; // None if there is no such remote
+```
+
 ### Option-looking positional arguments
 
 Typed builders refuse a ref, revision, branch, tag, remote, URL or path that

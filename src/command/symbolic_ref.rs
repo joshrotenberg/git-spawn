@@ -1,6 +1,6 @@
 //! `git symbolic-ref` — read or modify a symbolic ref (most commonly `HEAD`).
 
-use crate::command::{CommandExecutor, GitCommand};
+use crate::command::{CommandExecutor, GitCommand, absent_on};
 use crate::error::{Error, Result};
 use async_trait::async_trait;
 
@@ -95,6 +95,28 @@ impl SymbolicRefCommand {
                 quiet: false,
             },
         }
+    }
+
+    /// Run a [`read`](Self::read) and return the target, or `None` when the
+    /// ref is not symbolic (a detached `HEAD`, a plain branch) or does not
+    /// exist.
+    ///
+    /// Forces `--quiet`. Absence: exit 1. Every other non-zero exit, such as
+    /// 128 outside a repository, and every timeout, cancellation or
+    /// capture-limit failure stays an `Err`.
+    ///
+    /// Returns [`Error::InvalidConfig`] for any other action.
+    pub async fn execute_target(&self) -> Result<Option<String>> {
+        let mut command = self.clone();
+        match &mut command.action {
+            SymbolicRefAction::Read { quiet, .. } => *quiet = true,
+            _ => {
+                return Err(Error::invalid_config(
+                    "execute_target only applies to symbolic-ref reads",
+                ));
+            }
+        }
+        absent_on(command.execute().await, &[1])
     }
 
     /// Suppress errors for [`read`](Self::read) and [`delete`](Self::delete).

@@ -1,6 +1,6 @@
 //! `git cat-file` — provide content or type/size information for repository objects.
 
-use crate::command::{CommandExecutor, CommandOutput, GitCommand};
+use crate::command::{CommandExecutor, CommandOutput, GitCommand, absent_on};
 use crate::error::{Error, Result};
 use async_trait::async_trait;
 
@@ -103,6 +103,28 @@ impl CatFileCommand {
         }
         crate::command::check_positional("object", &self.object)?;
         Ok(())
+    }
+
+    /// Run an [`exists`](Self::exists) check and return the answer.
+    ///
+    /// Absence: exit 1 (the name is a well-formed object id, or resolves, but
+    /// the object is not in the repository) returns `Ok(false)`.
+    ///
+    /// A name git cannot resolve at all (`no-such-branch`) makes git exit
+    /// 128, the same status as running outside a repository, so it stays an
+    /// `Err`. To test whether a name resolves, use
+    /// [`RevParseCommand::resolve`](crate::RevParseCommand::resolve). Timeouts,
+    /// cancellation and capture-limit failures also stay errors.
+    ///
+    /// Returns [`Error::InvalidConfig`] for any other mode.
+    pub async fn execute_exists(&self) -> Result<bool> {
+        if !matches!(self.mode, CatFileMode::Exists) {
+            return Err(Error::invalid_config(
+                "execute_exists only applies to cat-file -e",
+            ));
+        }
+        self.validate()?;
+        Ok(absent_on(self.execute_raw().await, &[1])?.is_some())
     }
 
     /// Run the command and return stdout as raw, untrimmed bytes.
