@@ -157,4 +157,28 @@ impl GitCommand for CatFileCommand {
         let args = self.build_command_os_args();
         self.get_executor().execute_command_os_unchecked(args).await
     }
+
+    async fn execute_redirected(
+        &self,
+        stdout: crate::redirect::OutputSink<'_>,
+        stderr: crate::redirect::OutputSink<'_>,
+    ) -> Result<crate::redirect::RedirectedOutput> {
+        self.validate()?;
+        let args = self.build_command_os_args();
+        self.get_executor()
+            .execute_command_os_redirected(args, stdout, stderr)
+            .await
+    }
+
+    async fn execute_redirected_unchecked(
+        &self,
+        stdout: crate::redirect::OutputSink<'_>,
+        stderr: crate::redirect::OutputSink<'_>,
+    ) -> Result<crate::redirect::RedirectedOutput> {
+        self.validate()?;
+        let args = self.build_command_os_args();
+        self.get_executor()
+            .execute_command_os_redirected_unchecked(args, stdout, stderr)
+            .await
+    }
 }

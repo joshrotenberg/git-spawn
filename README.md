@@ -325,6 +325,42 @@ let out = command
 # }
 ```
 
+### Pinned repositories
+
+`Repository::open` is a structural check: commands run in the working tree and
+Git follows whatever its `.git` file points at. When another process can edit
+the working tree (an agent, a build), pin the handle instead.
+`Repository::open_pinned(path)` (or `repo.pin()`) resolves the git directory,
+common directory, and working tree once with `rev-parse`, and every command
+built from the handle then passes `--git-dir` and `--work-tree` explicitly. The
+resolved `PinnedLocation` can be stored and turned back into a handle with
+`Repository::from_pinned` without trusting the `.git` file again.
+
+### Repository-wide defaults
+
+A `Repository` can carry `CommandDefaults`: Git-global arguments and
+environment updates that every command built from it inherits, including the
+workflow helpers. Per-command `global_arg`, `env`, and `env_remove` values are
+applied after the defaults, so they still win. `CommandDefaults::no_hooks()` is
+a preset that disables repository hooks and fsmonitor and turns off terminal
+credential prompts:
+
+```rust,no_run
+use git_spawn::{CommandDefaults, GitCommand, Repository, WorktreeCommand};
+
+# async fn add_worktree() -> git_spawn::Result<()> {
+let repo = Repository::open("/repo")?.with_defaults(
+    CommandDefaults::no_hooks().config("core.sshCommand", "ssh -o BatchMode=yes"),
+);
+// git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c core.sshCommand=... worktree add /tmp/wt
+repo.worktree(WorktreeCommand::add("/tmp/wt")).execute().await?;
+# Ok(())
+# }
+```
+
+The same defaults apply to a standalone command with `.with_defaults(&defaults)`
+or to a `CommandExecutor` with `.defaults(&defaults)`.
+
 ### Cancellation, capture limits, input, and environment
 
 Stdin defaults to EOF in both timed and untimed execution. Select
@@ -353,6 +389,39 @@ async fn careful_fetch(cancel: CancellationToken) -> git_spawn::Result<()> {
     cmd.execute().await?;
     Ok(())
 }
+```
+
+To keep inherited Git variables from redirecting a command (for example when
+running from inside a git hook, where `GIT_DIR` and `GIT_INDEX_FILE` are set),
+call `.scrub_git_env()`. It removes Git's repository-locating and
+config-injecting variables, including every `GIT_CONFIG_KEY_<n>` /
+`GIT_CONFIG_VALUE_<n>` pair, and keeps `PATH`, `HOME`, and the rest. For a
+fully controlled environment, `.env_clear()` starts from nothing and
+`.env_passthrough("PATH")` copies named variables from the parent. Both are
+also available on `CommandDefaults`, so a `Repository` can apply them to every
+command. See the `git_spawn::env` module for the exact list.
+
+Large outputs can bypass memory entirely. `execute_redirected(stdout, stderr)`
+takes an `OutputSink` per stream: `File` hands the file to Git directly,
+`Writer` copies each chunk into an async writer, `Null` discards, and
+`Capture` keeps the default. Redirected streams ignore `OutputLimits`, and
+timeouts, cancellation, and process-tree cleanup behave as usual:
+
+```rust,no_run
+use git_spawn::redirect::OutputSink;
+use git_spawn::{GitCommand, Repository};
+
+# async fn write_diff() -> git_spawn::Result<()> {
+let repo = Repository::open("/repo")?;
+let file = std::fs::File::create("/tmp/change.diff")?;
+let result = repo
+    .diff()
+    .args(["--binary", "HEAD~1", "HEAD"])
+    .execute_redirected(OutputSink::File(file), OutputSink::Capture)
+    .await?;
+assert_eq!(result.output.stdout.len(), 0);
+# Ok(())
+# }
 ```
 
 Keep a clone of the cancellation token in the caller. Request cancellation with

@@ -131,9 +131,12 @@
 #[cfg_attr(docsrs, doc(cfg(feature = "blocking")))]
 pub mod blocking;
 pub mod command;
+pub mod defaults;
+pub mod env;
 pub mod error;
 pub mod execution;
 pub mod output;
+pub mod redirect;
 pub use command::StdinMode;
 pub use execution::{
     CancellationToken, CaptureReport, CleanupReport, ExecutionFailure, ExecutionFailureKind,
@@ -214,5 +217,7 @@ pub use command::{
     verify_tag::VerifyTagCommand, version::VersionCommand, worktree::WorktreeCommand,
     write_tree::WriteTreeCommand,
 };
+pub use defaults::CommandDefaults;
+pub use env::EnvironmentBase;
 pub use error::{Error, Result};
-pub use repo::Repository;
+pub use repo::{PinnedLocation, Repository};

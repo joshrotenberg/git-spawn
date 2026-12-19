@@ -164,7 +164,7 @@ impl<'a> HistoryWalk<'a> {
         for p in self.paths {
             cmd.path(p);
         }
-        cmd.current_dir(self.repo.path());
+        self.repo.scope_command(&mut cmd);
         let out = cmd.execute().await?;
         parse_log(&out.stdout_str())
     }
