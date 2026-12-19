@@ -32,6 +32,8 @@ jobs:
             cargo_args: --no-default-features --features serde
           - configuration: workflow
             cargo_args: --no-default-features --features workflow
+          - configuration: blocking
+            cargo_args: --no-default-features --features blocking
           - configuration: all-features
             cargo_args: --all-features
     steps:
@@ -81,6 +83,10 @@ jobs:
 
       - name: Run doctests
         run: cargo test --doc --all-features
+
+      # The blocking API must stand alone without the default features.
+      - name: Run tests with only the blocking feature
+        run: cargo test --no-default-features --features blocking
 
   msrv:
     name: MSRV (1.85)

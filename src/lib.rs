@@ -75,6 +75,7 @@
 //! types behind the `parse` feature (on by default):
 //!
 //! ```no_run
+//! # #[cfg(feature = "parse")]
 //! # async fn ex() -> git_spawn::Result<()> {
 //! # use git_spawn::{GitCommand, Repository};
 //! use git_spawn::command::status::StatusFormat;
@@ -102,6 +103,7 @@
 //! | `parse`    |   on    | Typed parsers in [`parse`]                         |
 //! | `serde`    |   off   | `Serialize`/`Deserialize` on parser and workflow value types |
 //! | `workflow` |   off   | Higher-level helpers ([`info`], [`branches`], [`changes`], [`conflicts`], [`history`], [`hooks`], [`patches`], [`remotes`], [`search`], [`signing`], [`stashes`], [`tags`], [`workflow`]); implies `parse` |
+//! | `blocking` |   off   | Synchronous `execute_blocking` APIs without an async runtime; see `blocking` |
 //!
 //! ## Error handling
 //!
@@ -125,6 +127,9 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![warn(missing_docs)]
 
+#[cfg(feature = "blocking")]
+#[cfg_attr(docsrs, doc(cfg(feature = "blocking")))]
+pub mod blocking;
 pub mod command;
 pub mod error;
 pub mod execution;
