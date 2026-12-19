@@ -127,6 +127,7 @@
 
 pub mod command;
 pub mod defaults;
+pub mod env;
 pub mod error;
 pub mod execution;
 pub mod output;
@@ -211,5 +212,6 @@ pub use command::{
     write_tree::WriteTreeCommand,
 };
 pub use defaults::CommandDefaults;
+pub use env::EnvironmentBase;
 pub use error::{Error, Result};
 pub use repo::Repository;

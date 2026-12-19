@@ -380,6 +380,16 @@ async fn careful_fetch(cancel: CancellationToken) -> git_spawn::Result<()> {
 }
 ```
 
+To keep inherited Git variables from redirecting a command (for example when
+running from inside a git hook, where `GIT_DIR` and `GIT_INDEX_FILE` are set),
+call `.scrub_git_env()`. It removes Git's repository-locating and
+config-injecting variables, including every `GIT_CONFIG_KEY_<n>` /
+`GIT_CONFIG_VALUE_<n>` pair, and keeps `PATH`, `HOME`, and the rest. For a
+fully controlled environment, `.env_clear()` starts from nothing and
+`.env_passthrough("PATH")` copies named variables from the parent. Both are
+also available on `CommandDefaults`, so a `Repository` can apply them to every
+command. See the `git_spawn::env` module for the exact list.
+
 Keep a clone of the cancellation token in the caller. Request cancellation with
 `cancel()`, then await execution to receive `Error::Execution { failure }`.
 That failure identifies cancellation, timeout, input/read failure, or a capture
