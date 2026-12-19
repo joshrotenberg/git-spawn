@@ -90,6 +90,12 @@ impl GitCommand for ShowCommand {
     fn get_executor_mut(&mut self) -> &mut CommandExecutor {
         &mut self.executor
     }
+
+    fn validate_arguments(&self) -> crate::error::Result<()> {
+        use crate::command::check_each;
+        check_each("object", &self.objects)?;
+        Ok(())
+    }
     fn build_command_args(&self) -> Vec<String> {
         let mut args = vec!["show".to_string()];
         if let Some(f) = &self.format {
@@ -105,6 +111,13 @@ impl GitCommand for ShowCommand {
             args.push("--no-patch".into());
         }
         args.extend(self.objects.iter().cloned());
+        // End revisions with `--` so a revision that is also a file name is
+        // read as the revision. Raw arguments come after the typed ones, so
+        // the separator is left out when there are any: a raw option after
+        // `--` would become a pathspec.
+        if !self.objects.is_empty() && self.executor.raw_args.is_empty() {
+            args.push("--".into());
+        }
         args
     }
     async fn execute(&self) -> Result<CommandOutput> {

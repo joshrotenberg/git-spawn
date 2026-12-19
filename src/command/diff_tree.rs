@@ -60,6 +60,12 @@ impl GitCommand for DiffTreeCommand {
     fn get_executor_mut(&mut self) -> &mut CommandExecutor {
         &mut self.executor
     }
+
+    fn validate_arguments(&self) -> crate::error::Result<()> {
+        use crate::command::check_each;
+        check_each("tree", &self.trees)?;
+        Ok(())
+    }
     fn build_command_args(&self) -> Vec<String> {
         let mut a = vec!["diff-tree".into()];
         if self.name_status {
@@ -75,6 +81,12 @@ impl GitCommand for DiffTreeCommand {
         if !self.paths.is_empty() {
             a.push("--".into());
             a.extend(self.paths.iter().cloned())
+        } else if !self.trees.is_empty() && self.executor.raw_args.is_empty() {
+            // End revisions with `--` so a revision that is also a file
+            // name is read as the revision. Raw arguments come after the
+            // typed ones, so the separator is left out when there are
+            // any: a raw option after `--` would become a pathspec.
+            a.push("--".into());
         }
         a
     }

@@ -119,6 +119,12 @@ impl GitCommand for DescribeCommand {
         &mut self.executor
     }
 
+    fn validate_arguments(&self) -> crate::error::Result<()> {
+        use crate::command::check_each;
+        check_each("commit", &self.commits)?;
+        Ok(())
+    }
+
     fn build_command_args(&self) -> Vec<String> {
         let mut args = vec!["describe".to_string()];
         if self.tags {

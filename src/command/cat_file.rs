@@ -101,6 +101,7 @@ impl CatFileCommand {
                 "cat-file requires a non-empty object",
             ));
         }
+        crate::command::check_positional("object", &self.object)?;
         Ok(())
     }
 

@@ -131,6 +131,13 @@ impl GitCommand for ArchiveCommand {
         &mut self.executor
     }
 
+    fn validate_arguments(&self) -> crate::error::Result<()> {
+        use crate::command::{check_each, check_optional};
+        check_optional("tree-ish", &self.tree_ish)?;
+        check_each("path", &self.paths)?;
+        Ok(())
+    }
+
     fn build_command_args(&self) -> Vec<String> {
         let mut args = vec!["archive".to_string()];
         if let Some(format) = &self.format {

@@ -69,6 +69,7 @@ impl DiffIndexCommand {
                 "diff-index: execute_has_differences requires --quiet",
             ));
         }
+        self.validate_arguments()?;
         let output = self
             .executor
             .execute_command_os_allowing(self.build_command_os_args(), &[0, 1])
@@ -84,6 +85,12 @@ impl GitCommand for DiffIndexCommand {
     }
     fn get_executor_mut(&mut self) -> &mut CommandExecutor {
         &mut self.executor
+    }
+
+    fn validate_arguments(&self) -> crate::error::Result<()> {
+        use crate::command::check_optional;
+        check_optional("tree", &self.tree)?;
+        Ok(())
     }
     fn build_command_args(&self) -> Vec<String> {
         let mut a = vec!["diff-index".into()];

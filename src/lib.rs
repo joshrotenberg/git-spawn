@@ -114,6 +114,23 @@
 //! `stdout`, `stderr`, and exit code so you can present a good error message
 //! or retry.
 //!
+//! ## Positional arguments that look like options
+//!
+//! Typed builder methods that take a ref, revision, branch, tag, remote, URL
+//! or path as a positional argument refuse a value starting with `-` with
+//! [`Error::InvalidConfig`] before git runs, so untrusted names (PR titles,
+//! config values, user input) cannot turn into git options. The check is
+//! available as [`command::check_positional`] for your own builders.
+//!
+//! Where git separates revisions from paths (`log`, `diff`, `diff-tree`,
+//! `rev-list`, `show`, `checkout`), the builders end the revisions with `--`
+//! even when no paths are given, so a branch with the same name as a file is
+//! read as the branch. The separator is left out when raw arguments were
+//! added, so raw options are not turned into pathspecs.
+//!
+//! The raw escape hatches ([`GitCommand::arg`], [`GitCommand::args`],
+//! [`GitCommand::global_arg`] and friends) pass values through unchanged.
+//!
 //! ## Design principles
 //!
 //! - **One struct per subcommand** under [`command`]

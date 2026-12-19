@@ -103,6 +103,14 @@ impl GitCommand for TagCommand {
     fn get_executor_mut(&mut self) -> &mut CommandExecutor {
         &mut self.executor
     }
+
+    fn validate_arguments(&self) -> crate::error::Result<()> {
+        use crate::command::check_optional;
+        check_optional("tag", &self.name)?;
+        check_optional("commit", &self.commit)?;
+        check_optional("tag pattern", &self.pattern)?;
+        Ok(())
+    }
     fn build_command_args(&self) -> Vec<String> {
         let mut args = vec!["tag".to_string()];
         if self.delete {

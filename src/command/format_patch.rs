@@ -71,6 +71,12 @@ impl GitCommand for FormatPatchCommand {
         &mut self.executor
     }
 
+    fn validate_arguments(&self) -> crate::error::Result<()> {
+        use crate::command::check_optional;
+        check_optional("revision range", &self.rev_spec)?;
+        Ok(())
+    }
+
     fn build_command_args(&self) -> Vec<String> {
         let mut args = vec!["format-patch".to_string()];
         if self.numbered {

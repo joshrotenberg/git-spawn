@@ -93,6 +93,12 @@ impl GitCommand for ForEachRefCommand {
     fn get_executor_mut(&mut self) -> &mut CommandExecutor {
         &mut self.executor
     }
+
+    fn validate_arguments(&self) -> crate::error::Result<()> {
+        use crate::command::check_each;
+        check_each("ref pattern", &self.patterns)?;
+        Ok(())
+    }
     fn build_command_args(&self) -> Vec<String> {
         let mut args = vec!["for-each-ref".to_string()];
         if let Some(f) = &self.format {

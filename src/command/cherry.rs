@@ -84,6 +84,14 @@ impl GitCommand for CherryCommand {
         &mut self.executor
     }
 
+    fn validate_arguments(&self) -> crate::error::Result<()> {
+        use crate::command::check_optional;
+        check_optional("upstream", &self.upstream)?;
+        check_optional("head", &self.head)?;
+        check_optional("limit", &self.limit)?;
+        Ok(())
+    }
+
     fn build_command_args(&self) -> Vec<String> {
         let mut args = vec!["cherry".to_string()];
         if self.verbose {

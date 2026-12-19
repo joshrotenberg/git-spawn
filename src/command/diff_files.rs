@@ -55,6 +55,7 @@ impl DiffFilesCommand {
                 "diff-files: execute_has_differences requires --quiet",
             ));
         }
+        self.validate_arguments()?;
         let output = self
             .executor
             .execute_command_os_allowing(self.build_command_os_args(), &[0, 1])

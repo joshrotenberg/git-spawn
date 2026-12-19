@@ -191,6 +191,25 @@ impl GitCommand for RemoteCommand {
     fn get_executor_mut(&mut self) -> &mut CommandExecutor {
         &mut self.executor
     }
+
+    fn validate_arguments(&self) -> crate::error::Result<()> {
+        use crate::command::check_positional;
+        match &self.action {
+            RemoteAction::List { .. } => Ok(()),
+            RemoteAction::Add { name, url } | RemoteAction::SetUrl { name, url } => {
+                check_positional("remote", name)?;
+                check_positional("url", url)
+            }
+            RemoteAction::Rename { from, to } => {
+                check_positional("remote", from)?;
+                check_positional("remote", to)
+            }
+            RemoteAction::GetUrl { name, .. }
+            | RemoteAction::Remove(name)
+            | RemoteAction::Show(name)
+            | RemoteAction::Prune(name) => check_positional("remote", name),
+        }
+    }
     fn build_command_args(&self) -> Vec<String> {
         let mut args = vec!["remote".to_string()];
         match &self.action {

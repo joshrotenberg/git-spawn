@@ -137,6 +137,13 @@ impl GitCommand for CloneCommand {
         &mut self.executor
     }
 
+    fn validate_arguments(&self) -> crate::error::Result<()> {
+        use crate::command::{check_optional, check_positional};
+        check_positional("url", &self.url)?;
+        check_optional("directory", &self.directory)?;
+        Ok(())
+    }
+
     fn build_command_args(&self) -> Vec<String> {
         let mut args = vec!["clone".to_string()];
         if self.bare {

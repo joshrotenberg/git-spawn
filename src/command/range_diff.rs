@@ -96,6 +96,12 @@ impl GitCommand for RangeDiffCommand {
         &mut self.executor
     }
 
+    fn validate_arguments(&self) -> crate::error::Result<()> {
+        use crate::command::check_each;
+        check_each("revision", &self.revs)?;
+        Ok(())
+    }
+
     fn build_command_args(&self) -> Vec<String> {
         let mut args = vec!["range-diff".to_string()];
         if self.no_dual_color {

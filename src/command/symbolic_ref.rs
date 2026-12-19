@@ -122,6 +122,19 @@ impl GitCommand for SymbolicRefCommand {
         &mut self.executor
     }
 
+    fn validate_arguments(&self) -> crate::error::Result<()> {
+        use crate::command::check_positional;
+        match &self.action {
+            SymbolicRefAction::Read { name, .. } | SymbolicRefAction::Delete { name, .. } => {
+                check_positional("ref", name)
+            }
+            SymbolicRefAction::Set { name, target, .. } => {
+                check_positional("ref", name)?;
+                check_positional("target", target)
+            }
+        }
+    }
+
     fn build_command_args(&self) -> Vec<String> {
         let mut args = vec!["symbolic-ref".to_string()];
         match &self.action {
