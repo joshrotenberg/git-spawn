@@ -15,7 +15,13 @@
 //! - [`OutputSink::Null`] discards the stream.
 //! - [`OutputSink::Capture`] keeps the default behavior.
 //!
-//! A redirected stream is never retained, so its
+//! If execution is interrupted (timeout, cancellation, a failed writer),
+//! bytes still drained from a writer-backed pipe during cleanup are not
+//! sent to the writer; they are kept in the
+//! [`ExecutionFailure`](crate::ExecutionFailure)'s `stdout`/`stderr`, so the
+//! writer's bytes followed by the failure's bytes are everything git wrote.
+//!
+//! A redirected stream is otherwise never retained, so its
 //! [`OutputLimits`](crate::OutputLimits) entry does not apply. Timeouts,
 //! cancellation, and process-group or Job Object cleanup work as for
 //! captured execution.

@@ -571,8 +571,8 @@ pub(crate) async fn run_with_targets(
                             out_finished = true;
                         }
                         // Bytes drained after an interruption are not copied
-                        // into a writer; a writer sees only completed reads.
-                        Ok(_) if stdout_target.writer().is_some() => {}
+                        // into a writer: they are kept in the failure's
+                        // captured bytes instead, so nothing is lost.
                         Ok(n) => capture.stdout_truncated |= append_partial(&mut out, &out_buf[..n], limits.stdout),
                         Err(_) => out_finished = true,
                     }
@@ -583,7 +583,6 @@ pub(crate) async fn run_with_targets(
                             capture.stderr_pipe_eof = true;
                             err_finished = true;
                         }
-                        Ok(_) if stderr_target.writer().is_some() => {}
                         Ok(n) => capture.stderr_truncated |= append_partial(&mut err, &err_buf[..n], limits.stderr),
                         Err(_) => err_finished = true,
                     }

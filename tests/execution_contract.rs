@@ -1065,7 +1065,12 @@ async fn cancellation_with_stdout_redirected_to_a_writer_reaps_the_child() {
         .unwrap();
     let failure = failure(result.unwrap_err());
     assert!(matches!(failure.kind, ExecutionFailureKind::Cancelled));
-    assert_eq!(sink, b"out\0");
+    // Bytes read before cancellation went to the writer; any still in the
+    // pipe at cancellation are kept in the failure. Together they are all
+    // of git's output.
+    let mut delivered = sink.clone();
+    delivered.extend_from_slice(&failure.stdout);
+    assert_eq!(delivered, b"out\0");
     assert_eq!(failure.stderr, b"err\xff");
     assert!(failure.cleanup.direct_child_reaped);
 }
