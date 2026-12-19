@@ -94,6 +94,12 @@ impl GitCommand for NameRevCommand {
         &mut self.executor
     }
 
+    fn validate_arguments(&self) -> crate::error::Result<()> {
+        use crate::command::check_each;
+        check_each("revision", &self.revs)?;
+        Ok(())
+    }
+
     fn build_command_args(&self) -> Vec<String> {
         let mut args = vec!["name-rev".to_string()];
         if self.name_only {

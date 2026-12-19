@@ -27,7 +27,8 @@ fn extended_plumbing_command_args() {
             "--max-count=3",
             "--since=yesterday",
             "--count",
-            "a..b"
+            "a..b",
+            "--"
         ]
     );
 
@@ -247,7 +248,7 @@ fn show_object_with_format() {
     c.object("HEAD").format("%H %s").no_patch();
     assert_eq!(
         args_of(&c),
-        vec!["show", "--format=%H %s", "--no-patch", "HEAD"]
+        vec!["show", "--format=%H %s", "--no-patch", "HEAD", "--"]
     );
 }
 

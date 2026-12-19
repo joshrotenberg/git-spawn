@@ -64,6 +64,13 @@ impl GitCommand for MvCommand {
     fn get_executor_mut(&mut self) -> &mut CommandExecutor {
         &mut self.executor
     }
+
+    fn validate_arguments(&self) -> crate::error::Result<()> {
+        use crate::command::check_optional;
+        check_optional("source", &self.source)?;
+        check_optional("destination", &self.destination)?;
+        Ok(())
+    }
     fn build_command_args(&self) -> Vec<String> {
         let mut args = vec!["mv".to_string()];
         if self.force {

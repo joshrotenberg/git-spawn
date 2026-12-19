@@ -161,6 +161,16 @@ impl GitCommand for BranchCommand {
     fn get_executor_mut(&mut self) -> &mut CommandExecutor {
         &mut self.executor
     }
+
+    fn validate_arguments(&self) -> crate::error::Result<()> {
+        use crate::command::check_optional;
+        check_optional("branch", &self.name)?;
+        check_optional("start point", &self.start_point)?;
+        check_optional("branch", &self.delete)?;
+        check_optional("branch", &self.rename_from)?;
+        check_optional("branch", &self.rename_to)?;
+        Ok(())
+    }
     fn build_command_args(&self) -> Vec<String> {
         let mut args = vec!["branch".to_string()];
         if self.list {

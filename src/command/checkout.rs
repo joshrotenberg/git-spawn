@@ -109,6 +109,12 @@ impl GitCommand for CheckoutCommand {
     fn get_executor_mut(&mut self) -> &mut CommandExecutor {
         &mut self.executor
     }
+
+    fn validate_arguments(&self) -> crate::error::Result<()> {
+        use crate::command::check_optional;
+        check_optional("checkout target", &self.target)?;
+        Ok(())
+    }
     fn build_command_args(&self) -> Vec<String> {
         let mut args = vec!["checkout".to_string()];
         if self.force {
@@ -144,6 +150,12 @@ impl GitCommand for CheckoutCommand {
         if !self.paths.is_empty() {
             args.push("--".into());
             args.extend(self.paths.iter().cloned());
+        } else if self.target.is_some() && self.executor.raw_args.is_empty() {
+            // End revisions with `--` so a revision that is also a file
+            // name is read as the revision. Raw arguments come after the
+            // typed ones, so the separator is left out when there are
+            // any: a raw option after `--` would become a pathspec.
+            args.push("--".into());
         }
         args
     }

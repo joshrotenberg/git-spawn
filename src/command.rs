@@ -233,11 +233,23 @@ pub trait GitCommand {
     /// Run the command and decode its output into [`Self::Output`].
     async fn execute(&self) -> Result<Self::Output>;
 
+    /// Check typed arguments before git is spawned.
+    ///
+    /// Commands override this to refuse a ref, revision, branch, remote, URL
+    /// or path that git would read as an option because it starts with `-`
+    /// (see [`check_positional`]). Every execution path calls it first;
+    /// raw arguments added with [`arg`](Self::arg) and friends are not
+    /// checked.
+    fn validate_arguments(&self) -> Result<()> {
+        Ok(())
+    }
+
     /// Spawn `git` with the given arguments and return the raw output.
     ///
     /// Command implementations call this from `execute()` and then decode
     /// stdout into their typed output.
     async fn execute_raw(&self) -> Result<CommandOutput> {
+        self.validate_arguments()?;
         let args = self.build_command_os_args();
         self.get_executor().execute_command_os(args).await
     }
@@ -252,6 +264,7 @@ pub trait GitCommand {
     /// Prefer [`execute`](Self::execute) or [`execute_raw`](Self::execute_raw)
     /// when every non-zero status represents a command failure.
     async fn execute_raw_unchecked(&self) -> Result<CommandOutput> {
+        self.validate_arguments()?;
         let args = self.build_command_os_args();
         self.get_executor().execute_command_os_unchecked(args).await
     }
@@ -301,6 +314,7 @@ pub trait GitCommand {
         stdout: crate::redirect::OutputSink<'_>,
         stderr: crate::redirect::OutputSink<'_>,
     ) -> Result<crate::redirect::RedirectedOutput> {
+        self.validate_arguments()?;
         let args = self.build_command_os_args();
         self.get_executor()
             .execute_command_os_redirected(args, stdout, stderr)
@@ -314,6 +328,7 @@ pub trait GitCommand {
         stdout: crate::redirect::OutputSink<'_>,
         stderr: crate::redirect::OutputSink<'_>,
     ) -> Result<crate::redirect::RedirectedOutput> {
+        self.validate_arguments()?;
         let args = self.build_command_os_args();
         self.get_executor()
             .execute_command_os_redirected_unchecked(args, stdout, stderr)
@@ -484,6 +499,46 @@ pub trait GitCommand {
         defaults.apply_to(self.get_executor_mut());
         self
     }
+}
+
+/// Refuse a positional value that git would parse as an option.
+///
+/// Typed builders pass refs, revisions, branch names, remotes, URLs and some
+/// paths to git as positional arguments. A value starting with `-` (for
+/// example a branch name taken from user input such as `--output=/tmp/x`)
+/// would change what git does, so it is rejected with
+/// [`Error::InvalidConfig`] before git runs. `what` names the argument in
+/// the error; the value itself is not included, consistent with the crate's
+/// policy of keeping argument values out of error messages.
+///
+/// ```
+/// use git_spawn::command::check_positional;
+///
+/// assert!(check_positional("branch", "feature/x").is_ok());
+/// assert!(check_positional("branch", "--force").is_err());
+/// ```
+pub fn check_positional(what: &str, value: impl AsRef<OsStr>) -> Result<()> {
+    let value = value.as_ref();
+    if value.as_encoded_bytes().first() == Some(&b'-') {
+        return Err(Error::invalid_config(format!(
+            "{what} starts with '-' and would be read by git as an option"
+        )));
+    }
+    Ok(())
+}
+
+/// [`check_positional`] for an optional value.
+pub(crate) fn check_optional<V: AsRef<OsStr>>(what: &str, value: &Option<V>) -> Result<()> {
+    value
+        .as_ref()
+        .map_or(Ok(()), |value| check_positional(what, value))
+}
+
+/// [`check_positional`] for every value.
+pub(crate) fn check_each<V: AsRef<OsStr>>(what: &str, values: &[V]) -> Result<()> {
+    values
+        .iter()
+        .try_for_each(|value| check_positional(what, value))
 }
 
 /// Explicit subprocess input policy. The default supplies EOF.

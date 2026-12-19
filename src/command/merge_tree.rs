@@ -87,6 +87,13 @@ impl GitCommand for MergeTreeCommand {
     fn get_executor_mut(&mut self) -> &mut CommandExecutor {
         &mut self.executor
     }
+
+    fn validate_arguments(&self) -> crate::error::Result<()> {
+        use crate::command::check_optional;
+        check_optional("merge base", &self.base)?;
+        check_optional("commit", &self.ours)?;
+        check_optional("commit", &self.theirs)
+    }
     fn build_command_args(&self) -> Vec<String> {
         let mut a = vec!["merge-tree".into()];
         if self.write_tree {
@@ -123,6 +130,7 @@ impl GitCommand for MergeTreeCommand {
 
         // `--write-tree` exits 1 for a completed merge with conflicts while
         // still emitting the result tree and conflict details.
+        self.validate_arguments()?;
         let output = self
             .executor
             .execute_command_os_checked_by(self.build_command_os_args(), |output| {

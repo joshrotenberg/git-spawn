@@ -136,6 +136,12 @@ impl GitCommand for BlameCommand {
         &mut self.executor
     }
 
+    fn validate_arguments(&self) -> crate::error::Result<()> {
+        use crate::command::check_optional;
+        check_optional("revision", &self.rev)?;
+        Ok(())
+    }
+
     fn build_command_args(&self) -> Vec<String> {
         let mut args = vec!["blame".to_string()];
         match self.format {

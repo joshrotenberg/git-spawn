@@ -77,6 +77,14 @@ impl GitCommand for UpdateRefCommand {
     fn get_executor_mut(&mut self) -> &mut CommandExecutor {
         &mut self.executor
     }
+
+    fn validate_arguments(&self) -> crate::error::Result<()> {
+        use crate::command::check_optional;
+        check_optional("ref", &self.ref_name)?;
+        check_optional("new value", &self.new_value)?;
+        check_optional("old value", &self.old_value)?;
+        Ok(())
+    }
     fn build_command_args(&self) -> Vec<String> {
         let mut args = vec!["update-ref".to_string()];
         if self.no_deref {

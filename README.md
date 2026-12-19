@@ -325,6 +325,22 @@ let out = command
 # }
 ```
 
+### Option-looking positional arguments
+
+Typed builders refuse a ref, revision, branch, tag, remote, URL or path that
+starts with `-` (`Error::InvalidConfig`, before git runs), so untrusted names
+can't become git options. `log`, `diff`, `diff-tree`, `rev-list`, `show` and
+`checkout` end revisions with `--`, so a branch named like a file is read as
+the branch. Raw escape hatches (`.arg`, `.args`, `.global_arg`) are unchanged.
+
+```rust
+use git_spawn::{Error, GitCommand, Repository};
+
+let repo = Repository::open(".")?;
+let err = repo.branch().delete("-f").execute().await.unwrap_err();
+assert!(matches!(err, Error::InvalidConfig { .. }));
+```
+
 ### Pinned repositories
 
 `Repository::open` is a structural check: commands run in the working tree and

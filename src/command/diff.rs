@@ -102,6 +102,7 @@ impl DiffCommand {
     /// this disables external diff helpers unless they opt into trusted exit
     /// codes. Other builder settings and executor policies are preserved.
     pub async fn has_changes(&self) -> Result<bool> {
+        self.validate_arguments()?;
         let mut command = self.clone();
         command.quiet = true;
         let output = command
@@ -151,6 +152,12 @@ impl GitCommand for DiffCommand {
         &mut self.executor
     }
 
+    fn validate_arguments(&self) -> crate::error::Result<()> {
+        use crate::command::check_each;
+        check_each("revision", &self.revisions)?;
+        Ok(())
+    }
+
     fn build_command_args(&self) -> Vec<String> {
         let mut args = vec!["diff".to_string()];
         if self.cached {
@@ -187,6 +194,12 @@ impl GitCommand for DiffCommand {
         if !self.paths.is_empty() {
             args.push("--".into());
             args.extend(self.paths.iter().cloned());
+        } else if !self.revisions.is_empty() && self.executor.raw_args.is_empty() {
+            // End revisions with `--` so a revision that is also a file
+            // name is read as the revision. Raw arguments come after the
+            // typed ones, so the separator is left out when there are
+            // any: a raw option after `--` would become a pathspec.
+            args.push("--".into());
         }
         args
     }

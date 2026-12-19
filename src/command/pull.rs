@@ -104,6 +104,13 @@ impl GitCommand for PullCommand {
     fn get_executor_mut(&mut self) -> &mut CommandExecutor {
         &mut self.executor
     }
+
+    fn validate_arguments(&self) -> crate::error::Result<()> {
+        use crate::command::check_optional;
+        check_optional("remote", &self.remote)?;
+        check_optional("refspec", &self.refspec)?;
+        Ok(())
+    }
     fn build_command_args(&self) -> Vec<String> {
         let mut args = vec!["pull".to_string()];
         if let Some(r) = &self.rebase {

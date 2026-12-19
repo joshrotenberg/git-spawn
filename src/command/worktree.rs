@@ -214,6 +214,29 @@ impl GitCommand for WorktreeCommand {
     fn get_executor_mut(&mut self) -> &mut CommandExecutor {
         &mut self.executor
     }
+
+    fn validate_arguments(&self) -> crate::error::Result<()> {
+        use crate::command::{check_optional, check_positional};
+        match &self.action {
+            WorktreeAction::Add {
+                path, commit_ish, ..
+            } => {
+                check_positional("worktree path", path)?;
+                check_optional("commit-ish", commit_ish)
+            }
+            WorktreeAction::Remove { path, .. }
+            | WorktreeAction::Lock { path, .. }
+            | WorktreeAction::Unlock { path } => check_positional("worktree path", path),
+            WorktreeAction::Move {
+                source,
+                destination,
+            } => {
+                check_positional("worktree path", source)?;
+                check_positional("worktree path", destination)
+            }
+            _ => Ok(()),
+        }
+    }
     fn build_command_args(&self) -> Vec<String> {
         let mut args = vec!["worktree".to_string()];
         match &self.action {

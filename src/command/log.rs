@@ -136,6 +136,12 @@ impl GitCommand for LogCommand {
         &mut self.executor
     }
 
+    fn validate_arguments(&self) -> crate::error::Result<()> {
+        use crate::command::check_each;
+        check_each("revision", &self.revisions)?;
+        Ok(())
+    }
+
     fn build_command_args(&self) -> Vec<String> {
         let mut args = vec!["log".to_string()];
         if let Some(n) = self.max_count {
@@ -175,6 +181,12 @@ impl GitCommand for LogCommand {
         if !self.paths.is_empty() {
             args.push("--".into());
             args.extend(self.paths.iter().cloned());
+        } else if !self.revisions.is_empty() && self.executor.raw_args.is_empty() {
+            // End revisions with `--` so a revision that is also a file
+            // name is read as the revision. Raw arguments come after the
+            // typed ones, so the separator is left out when there are
+            // any: a raw option after `--` would become a pathspec.
+            args.push("--".into());
         }
         args
     }

@@ -43,7 +43,8 @@ pub enum GitCommonDirFormat {
 pub struct RevParseCommand {
     /// Shared executor.
     pub executor: CommandExecutor,
-    /// Arguments / refs / flags to pass to `rev-parse`.
+    /// Refs and revisions to pass to `rev-parse`. Values starting with `-`
+    /// are refused; use [`GitCommand::arg`] for raw flags.
     pub rev_args: Vec<String>,
     /// `--verify`.
     pub verify: bool,
@@ -174,6 +175,10 @@ impl GitCommand for RevParseCommand {
 
     fn get_executor_mut(&mut self) -> &mut CommandExecutor {
         &mut self.executor
+    }
+
+    fn validate_arguments(&self) -> crate::error::Result<()> {
+        crate::command::check_each("revision", &self.rev_args)
     }
 
     fn build_command_args(&self) -> Vec<String> {

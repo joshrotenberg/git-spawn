@@ -126,6 +126,13 @@ impl GitCommand for LsRemoteCommand {
         &mut self.executor
     }
 
+    fn validate_arguments(&self) -> crate::error::Result<()> {
+        use crate::command::{check_each, check_optional};
+        check_optional("repository", &self.repository)?;
+        check_each("ref pattern", &self.patterns)?;
+        Ok(())
+    }
+
     fn build_command_args(&self) -> Vec<String> {
         let mut args = vec!["ls-remote".to_string()];
         if self.heads {

@@ -216,6 +216,13 @@ impl GitCommand for PushCommand {
     fn get_executor_mut(&mut self) -> &mut CommandExecutor {
         &mut self.executor
     }
+
+    fn validate_arguments(&self) -> crate::error::Result<()> {
+        use crate::command::{check_each, check_optional};
+        check_optional("remote", &self.remote)?;
+        check_each("refspec", &self.refspecs)?;
+        Ok(())
+    }
     fn build_command_args(&self) -> Vec<String> {
         let mut args = vec!["push".to_string()];
         if self.all {
