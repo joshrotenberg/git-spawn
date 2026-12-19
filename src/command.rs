@@ -110,6 +110,7 @@ use crate::error::{Error, Result};
 use crate::execution::{CancellationToken, OutputLimits};
 use crate::git_binary::GitVersion;
 pub use crate::output::{CommandOutput, ProcessStatus};
+use crate::runner::SharedRunner;
 use async_trait::async_trait;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -265,6 +266,13 @@ pub trait GitCommand {
     /// `git --version`. Meant for tests with a fake git.
     fn assume_git_version(&mut self, version: GitVersion) -> &mut Self {
         self.get_executor_mut().assumed_git_version = Some(version);
+        self
+    }
+
+    /// Run this command through `runner` instead of spawning git.
+    /// See [`crate::runner`].
+    fn runner(&mut self, runner: impl Into<SharedRunner>) -> &mut Self {
+        self.get_executor_mut().runner = Some(runner.into());
         self
     }
 
@@ -655,6 +663,9 @@ pub struct CommandExecutor {
     pub git_program: Option<PathBuf>,
     /// Version to assume for the git binary instead of probing it.
     pub assumed_git_version: Option<GitVersion>,
+    /// Runner that executes invocations; spawns git when `None`.
+    /// See [`crate::runner`].
+    pub runner: Option<SharedRunner>,
 }
 
 impl Default for CommandExecutor {
@@ -672,6 +683,7 @@ impl Default for CommandExecutor {
             cleanup_timeout: Duration::from_secs(5),
             git_program: None,
             assumed_git_version: None,
+            runner: None,
         }
     }
 }
@@ -684,6 +696,7 @@ impl std::fmt::Debug for CommandExecutor {
             .field("has_cwd", &self.cwd.is_some())
             .field("has_git_program", &self.git_program.is_some())
             .field("assumed_git_version", &self.assumed_git_version)
+            .field("has_runner", &self.runner.is_some())
             .field("environment_update_count", &self.env.len())
             .field("env_base", &self.env_base)
             .field("timeout", &self.timeout)
@@ -724,6 +737,14 @@ impl CommandExecutor {
         self
     }
 
+    /// Builder: run invocations through `runner` instead of spawning git.
+    /// See [`crate::runner`].
+    #[must_use]
+    pub fn runner(mut self, runner: impl Into<SharedRunner>) -> Self {
+        self.runner = Some(runner.into());
+        self
+    }
+
     /// The absolute path of the git binary this executor would run.
     ///
     /// See [`crate::git_binary`] for the lookup rules.
@@ -743,6 +764,13 @@ impl CommandExecutor {
     /// Resolve the binary and check it against the crate floor and
     /// `required`.
     pub(crate) async fn check_git_version(&self, required: Option<GitVersion>) -> Result<PathBuf> {
+        if self.runner.is_some() {
+            // A custom runner decides what runs: no PATH lookup or probe.
+            if let Some(version) = self.assumed_git_version {
+                crate::git_binary::check(version, required)?;
+            }
+            return Ok(self.git_program.clone().unwrap_or_else(|| "git".into()));
+        }
         let program = self.resolved_git_program()?;
         let version = match self.assumed_git_version {
             Some(version) => version,
@@ -1062,6 +1090,10 @@ impl CommandExecutor {
         );
         let started = Instant::now();
         let program = self.check_git_version(None).await?;
+        if let Some(runner) = &self.runner {
+            let output = runner.get().run(self.invocation(program, all_args)).await?;
+            return crate::redirect::deliver(output, stdout, stderr).await;
+        }
         let mut command = self.build_command(&program, all_args);
         let (stdout_stdio, stdout_target, stdout_probe) = stdout.prepare().map_err(Error::from)?;
         let (stderr_stdio, stderr_target, stderr_probe) = stderr.prepare().map_err(Error::from)?;
@@ -1124,39 +1156,12 @@ impl CommandExecutor {
         trace!(argument_count = all_args.len(), "executing git command");
 
         let started = Instant::now();
-        let program = self.check_git_version(None).await?;
-        let input = match &self.stdin {
-            StdinMode::Bytes(bytes) => Some(bytes.as_slice()),
-            StdinMode::Null | StdinMode::Inherit => None,
-        };
-        #[cfg(feature = "blocking")]
-        let blocking = crate::blocking::is_active();
-        #[cfg(not(feature = "blocking"))]
-        let blocking = false;
-        let result = if blocking {
-            #[cfg(feature = "blocking")]
-            {
-                crate::blocking::run(
-                    self.build_std_command(&program, all_args),
-                    input,
-                    self.timeout,
-                    self.cancellation.as_ref(),
-                    self.output_limits,
-                    self.cleanup_timeout,
-                )
-            }
-            #[cfg(not(feature = "blocking"))]
-            unreachable!("blocking mode requires the blocking feature")
-        } else {
-            crate::execution::run(
-                self.build_command(&program, all_args),
-                input,
-                self.timeout,
-                self.cancellation.as_ref(),
-                self.output_limits,
-                self.cleanup_timeout,
-            )
-            .await
+        let result = match self.check_git_version(None).await {
+            Err(error) => Err(error),
+            Ok(program) => match &self.runner {
+                Some(runner) => runner.get().run(self.invocation(program, all_args)).await,
+                None => self.run_process(&program, all_args).await,
+            },
         };
 
         match &result {
@@ -1174,6 +1179,69 @@ impl CommandExecutor {
         }
 
         result
+    }
+
+    /// Spawn `program` with the executor's settings; the default runner.
+    pub(crate) async fn run_process(
+        &self,
+        program: &Path,
+        all_args: &[OsString],
+    ) -> Result<CommandOutput> {
+        let input = match &self.stdin {
+            StdinMode::Bytes(bytes) => Some(bytes.as_slice()),
+            StdinMode::Null | StdinMode::Inherit => None,
+        };
+        #[cfg(feature = "blocking")]
+        if crate::blocking::is_active() {
+            return crate::blocking::run(
+                self.build_std_command(program, all_args),
+                input,
+                self.timeout,
+                self.cancellation.as_ref(),
+                self.output_limits,
+                self.cleanup_timeout,
+            );
+        }
+        crate::execution::run(
+            self.build_command(program, all_args),
+            input,
+            self.timeout,
+            self.cancellation.as_ref(),
+            self.output_limits,
+            self.cleanup_timeout,
+        )
+        .await
+    }
+
+    /// The invocation a runner receives for `all_args`.
+    fn invocation(&self, program: PathBuf, all_args: &[OsString]) -> crate::runner::Invocation {
+        crate::runner::Invocation {
+            program,
+            args: all_args.to_vec(),
+            cwd: self.cwd.clone(),
+            env_base: self.env_base,
+            env: self.env.clone(),
+            stdin: self.stdin.clone(),
+            timeout: self.timeout,
+            cancellation: self.cancellation.clone(),
+            output_limits: self.output_limits,
+            cleanup_timeout: self.cleanup_timeout,
+        }
+    }
+
+    /// An executor that runs `invocation`'s settings with the process layer.
+    pub(crate) fn from_invocation(invocation: &crate::runner::Invocation) -> Self {
+        Self {
+            cwd: invocation.cwd.clone(),
+            env: invocation.env.clone(),
+            env_base: invocation.env_base,
+            timeout: invocation.timeout,
+            stdin: invocation.stdin.clone(),
+            cancellation: invocation.cancellation.clone(),
+            output_limits: invocation.output_limits,
+            cleanup_timeout: invocation.cleanup_timeout,
+            ..Self::default()
+        }
     }
 
     /// Build the configured `git` subprocess (args, cwd, env, process group).

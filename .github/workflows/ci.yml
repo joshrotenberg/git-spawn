@@ -34,6 +34,8 @@ jobs:
             cargo_args: --no-default-features --features workflow
           - configuration: blocking
             cargo_args: --no-default-features --features blocking
+          - configuration: testing
+            cargo_args: --no-default-features --features testing
           - configuration: all-features
             cargo_args: --all-features
     steps:

@@ -104,6 +104,7 @@
 //! | `serde`    |   off   | `Serialize`/`Deserialize` on parser and workflow value types |
 //! | `workflow` |   off   | Higher-level helpers ([`info`], [`branches`], [`changes`], [`conflicts`], [`history`], [`hooks`], [`patches`], [`remotes`], [`search`], [`signing`], [`stashes`], [`tags`], [`workflow`]); implies `parse` |
 //! | `blocking` |   off   | Synchronous `execute_blocking` APIs without an async runtime; see `blocking` |
+//! | `testing`  |   off   | Test support: a recording fake [`GitRunner`] (see `testing`) |
 //!
 //! ## Error handling
 //!
@@ -162,6 +163,10 @@ pub mod failure;
 pub mod git_binary;
 pub mod output;
 pub mod redirect;
+pub mod runner;
+#[cfg(feature = "testing")]
+#[cfg_attr(docsrs, doc(cfg(feature = "testing")))]
+pub mod testing;
 pub use command::StdinMode;
 pub use execution::{
     CancellationToken, CaptureReport, CleanupReport, ExecutionFailure, ExecutionFailureKind,
@@ -248,3 +253,4 @@ pub use error::{Error, Result};
 pub use failure::GitFailureKind;
 pub use git_binary::GitVersion;
 pub use repo::{PinnedLocation, Repository};
+pub use runner::{GitRunner, Invocation, ProcessRunner, SharedRunner};

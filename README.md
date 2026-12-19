@@ -325,6 +325,28 @@ let out = command
 # }
 ```
 
+### Pluggable runner and test fake
+
+Every command hands an `Invocation` (program, argv, cwd, env, stdin, limits)
+to a `GitRunner`. The default `ProcessRunner` spawns git; set another per
+command (`.runner(r)`) or per repository (`CommandDefaults::runner`). The
+`testing` feature adds `RecordingRunner`, which records invocations and
+returns scripted output, exit codes or execution failures, so code built on
+git-spawn can be unit-tested without git.
+
+```rust
+use git_spawn::testing::{RecordingRunner, Scripted};
+use git_spawn::{CommandDefaults, Repository};
+
+let runner = RecordingRunner::new();
+runner.on_subcommand("rev-parse", Scripted::stdout("abc123\n"));
+let repo = Repository::new_unchecked("/work/repo")
+    .with_defaults(CommandDefaults::new().runner(runner.clone()));
+
+assert_eq!(repo.resolve("HEAD").await?.as_deref(), Some("abc123"));
+assert_eq!(runner.argv()[0], ["rev-parse", "--verify", "--quiet", "HEAD"]);
+```
+
 ### Git binary and version floor
 
 Commands spawn an absolute path: `git_program(path)` if set, else
@@ -560,6 +582,7 @@ fn main() -> git_spawn::Result<()> {
 | `serde`    |   off   | `Serialize` / `Deserialize` derives on parsed and workflow value types |
 | `workflow` |   off   | All higher-level helpers listed above; implies `parse`                  |
 | `blocking` |   off   | `execute_blocking()` and friends: same builders, run with `std::process`, no async runtime needed |
+| `testing`  |   off   | `testing::RecordingRunner`, a fake `GitRunner` for unit tests without git |
 
 ## Contributing
 

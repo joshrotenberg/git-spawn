@@ -150,3 +150,50 @@ impl<'a> OutputSink<'a> {
         })
     }
 }
+
+/// Copy captured output into the sinks: the redirect path for a custom
+/// [`GitRunner`](crate::runner::GitRunner), which always captures.
+pub(crate) async fn deliver(
+    mut output: CommandOutput,
+    stdout: OutputSink<'_>,
+    stderr: OutputSink<'_>,
+) -> crate::error::Result<RedirectedOutput> {
+    let stdout_bytes = std::mem::take(&mut output.stdout);
+    let stderr_bytes = std::mem::take(&mut output.stderr);
+    let (kept, stdout_written) = deliver_one(stdout_bytes, stdout).await?;
+    output.stdout = kept;
+    let (kept, stderr_written) = deliver_one(stderr_bytes, stderr).await?;
+    output.stderr = kept;
+    Ok(RedirectedOutput {
+        output,
+        stdout_written,
+        stderr_written,
+    })
+}
+
+async fn deliver_one(
+    bytes: Vec<u8>,
+    sink: OutputSink<'_>,
+) -> crate::error::Result<(Vec<u8>, Option<u64>)> {
+    use std::io::Write as _;
+    use tokio::io::AsyncWriteExt as _;
+    let written = bytes.len() as u64;
+    match sink {
+        OutputSink::Capture => Ok((bytes, None)),
+        OutputSink::Null => Ok((Vec::new(), None)),
+        OutputSink::File(mut file) => {
+            file.write_all(&bytes)
+                .and_then(|()| file.flush())
+                .map_err(crate::error::Error::from)?;
+            Ok((Vec::new(), Some(written)))
+        }
+        OutputSink::Writer(writer) => {
+            writer
+                .write_all(&bytes)
+                .await
+                .map_err(crate::error::Error::from)?;
+            writer.flush().await.map_err(crate::error::Error::from)?;
+            Ok((Vec::new(), Some(written)))
+        }
+    }
+}
