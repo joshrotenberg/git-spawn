@@ -76,7 +76,7 @@ impl<'a> PatchOps<'a> {
     /// instead. Errors if the patch does not apply.
     pub async fn apply(&self, path: impl AsRef<Path>) -> Result<()> {
         let mut cmd = ApplyCommand::new();
-        cmd.current_dir(self.repo.path()).patch(path.as_ref());
+        self.repo.scope_command(&mut cmd).patch(path.as_ref());
         cmd.execute().await?;
         Ok(())
     }
@@ -90,7 +90,7 @@ impl<'a> PatchOps<'a> {
     /// `--skip` / `--abort` controls on [`AmCommand`].
     pub async fn am(&self, path: impl AsRef<Path>) -> Result<()> {
         let mut cmd = AmCommand::new();
-        cmd.current_dir(self.repo.path()).mailbox(path.as_ref());
+        self.repo.scope_command(&mut cmd).mailbox(path.as_ref());
         cmd.execute().await?;
         Ok(())
     }
@@ -156,7 +156,7 @@ impl<'a> FormatPatches<'a> {
     /// vector the helper builds.
     fn command(&self) -> FormatPatchCommand {
         let mut cmd = FormatPatchCommand::new();
-        cmd.current_dir(self.repo.path());
+        self.repo.scope_command(&mut cmd);
         cmd.rev_spec(&self.rev_spec);
         if let Some(dir) = &self.output_dir {
             cmd.output_dir(dir);

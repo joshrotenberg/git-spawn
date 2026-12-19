@@ -126,6 +126,7 @@
 #![warn(missing_docs)]
 
 pub mod command;
+pub mod defaults;
 pub mod error;
 pub mod execution;
 pub mod output;
@@ -209,5 +210,6 @@ pub use command::{
     verify_tag::VerifyTagCommand, version::VersionCommand, worktree::WorktreeCommand,
     write_tree::WriteTreeCommand,
 };
+pub use defaults::CommandDefaults;
 pub use error::{Error, Result};
 pub use repo::Repository;

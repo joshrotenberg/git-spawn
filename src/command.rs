@@ -378,6 +378,16 @@ pub trait GitCommand {
         self.get_executor_mut().cleanup_timeout = timeout;
         self
     }
+
+    /// Apply shared [`CommandDefaults`](crate::CommandDefaults) to this command.
+    ///
+    /// The defaults are inserted ahead of any global arguments and environment
+    /// updates already set on this command, so per-command values keep
+    /// precedence whatever the call order.
+    fn with_defaults(&mut self, defaults: &crate::CommandDefaults) -> &mut Self {
+        defaults.apply_to(self.get_executor_mut());
+        self
+    }
 }
 
 /// Explicit subprocess input policy. The default supplies EOF.
@@ -532,6 +542,14 @@ impl CommandExecutor {
     #[must_use]
     pub fn cleanup_timeout(mut self, timeout: Duration) -> Self {
         self.cleanup_timeout = timeout;
+        self
+    }
+
+    /// Builder: insert shared [`CommandDefaults`](crate::CommandDefaults)
+    /// ahead of this executor's own global arguments and environment updates.
+    #[must_use]
+    pub fn defaults(mut self, defaults: &crate::CommandDefaults) -> Self {
+        defaults.apply_to(&mut self);
         self
     }
 

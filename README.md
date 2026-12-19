@@ -325,6 +325,31 @@ let out = command
 # }
 ```
 
+### Repository-wide defaults
+
+A `Repository` can carry `CommandDefaults`: Git-global arguments and
+environment updates that every command built from it inherits, including the
+workflow helpers. Per-command `global_arg`, `env`, and `env_remove` values are
+applied after the defaults, so they still win. `CommandDefaults::no_hooks()` is
+a preset that disables repository hooks and fsmonitor and turns off terminal
+credential prompts:
+
+```rust,no_run
+use git_spawn::{CommandDefaults, GitCommand, Repository, WorktreeCommand};
+
+# async fn add_worktree() -> git_spawn::Result<()> {
+let repo = Repository::open("/repo")?.with_defaults(
+    CommandDefaults::no_hooks().config("core.sshCommand", "ssh -o BatchMode=yes"),
+);
+// git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c core.sshCommand=... worktree add /tmp/wt
+repo.worktree(WorktreeCommand::add("/tmp/wt")).execute().await?;
+# Ok(())
+# }
+```
+
+The same defaults apply to a standalone command with `.with_defaults(&defaults)`
+or to a `CommandExecutor` with `.defaults(&defaults)`.
+
 ### Cancellation, capture limits, input, and environment
 
 Stdin defaults to EOF in both timed and untimed execution. Select

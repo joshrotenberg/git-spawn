@@ -53,7 +53,7 @@ impl<'a> WorkflowOps<'a> {
     ) -> Result<()> {
         let mut cmd = CheckoutCommand::new();
         cmd.create(name).target(base);
-        cmd.current_dir(self.repo.path());
+        self.repo.scope_command(&mut cmd);
         cmd.execute().await?;
         Ok(())
     }
@@ -65,12 +65,12 @@ impl<'a> WorkflowOps<'a> {
     pub async fn commit_all(&self, message: impl Into<String>) -> Result<()> {
         let mut add = AddCommand::new();
         add.all();
-        add.current_dir(self.repo.path());
+        self.repo.scope_command(&mut add);
         add.execute().await?;
 
         let mut commit = CommitCommand::new();
         commit.message(message);
-        commit.current_dir(self.repo.path());
+        self.repo.scope_command(&mut commit);
         commit.execute().await?;
         Ok(())
     }
@@ -82,7 +82,7 @@ impl<'a> WorkflowOps<'a> {
     pub async fn sync(&self) -> Result<()> {
         let mut cmd = PullCommand::new();
         cmd.rebase();
-        cmd.current_dir(self.repo.path());
+        self.repo.scope_command(&mut cmd);
         cmd.execute().await?;
         Ok(())
     }
@@ -95,7 +95,7 @@ impl<'a> WorkflowOps<'a> {
     pub async fn squash_merge(&self, branch: impl Into<String>) -> Result<()> {
         let mut cmd = MergeCommand::new();
         cmd.squash().commit_ref(branch);
-        cmd.current_dir(self.repo.path());
+        self.repo.scope_command(&mut cmd);
         cmd.execute().await?;
         Ok(())
     }

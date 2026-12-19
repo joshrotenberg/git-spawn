@@ -94,7 +94,7 @@ impl<'a> TagOps<'a> {
     pub async fn create(&self, name: impl Into<String>, target: impl Into<String>) -> Result<()> {
         let mut cmd = TagCommand::new();
         cmd.name(name).commit(target);
-        cmd.current_dir(self.repo.path());
+        self.repo.scope_command(&mut cmd);
         cmd.execute().await?;
         Ok(())
     }
@@ -108,7 +108,7 @@ impl<'a> TagOps<'a> {
     ) -> Result<()> {
         let mut cmd = TagCommand::new();
         cmd.name(name).commit(target).message(message);
-        cmd.current_dir(self.repo.path());
+        self.repo.scope_command(&mut cmd);
         cmd.execute().await?;
         Ok(())
     }
@@ -117,7 +117,7 @@ impl<'a> TagOps<'a> {
     pub async fn delete(&self, name: impl Into<String>) -> Result<()> {
         let mut cmd = TagCommand::new();
         cmd.name(name).delete();
-        cmd.current_dir(self.repo.path());
+        self.repo.scope_command(&mut cmd);
         cmd.execute().await?;
         Ok(())
     }
@@ -126,7 +126,7 @@ impl<'a> TagOps<'a> {
         let mut cmd = ForEachRefCommand::new();
         cmd.format(FORMAT.to_string())
             .pattern(pattern.unwrap_or_else(|| "refs/tags/".to_string()));
-        cmd.current_dir(self.repo.path());
+        self.repo.scope_command(&mut cmd);
         let out = cmd.execute().await?;
         parse_tags(&out.stdout_str())
     }
