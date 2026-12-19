@@ -107,6 +107,31 @@ impl MergeCommand {
         self
     }
 
+    /// Run the merge and report how it ended, with conflicts as a value.
+    ///
+    /// Runs under `LC_ALL=C`. Exit 0 is
+    /// [`UpToDate`](crate::outcome::IntegrationOutcome::UpToDate),
+    /// [`FastForward`](crate::outcome::IntegrationOutcome::FastForward) or
+    /// [`Completed`](crate::outcome::IntegrationOutcome::Completed). A
+    /// non-zero exit that leaves unmerged index entries is
+    /// [`Conflict`](crate::outcome::IntegrationOutcome::Conflict) naming
+    /// them; the merge stays in progress for you to resolve or abort.
+    ///
+    /// Any other failure stays an `Err`: an unknown ref, local changes that
+    /// would be overwritten, or conflicts already present before the merge
+    /// (checked with one `git diff --diff-filter=U` beforehand).
+    /// `--abort` and `--continue` report `Completed` on success; a
+    /// `--continue` with unresolved files reports `Conflict`.
+    pub async fn execute_outcome(&self) -> Result<crate::outcome::IntegrationOutcome> {
+        crate::outcome::integrate(
+            self,
+            crate::outcome::Integration::Merge,
+            self.cont,
+            self.abort || self.cont,
+        )
+        .await
+    }
+
     /// Classify a completed merge's [`CommandOutput`] into a
     /// [`MergeResult`](crate::parse::MergeResult).
     ///

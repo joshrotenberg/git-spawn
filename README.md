@@ -385,6 +385,33 @@ let repo = Repository::open(".")?.with_defaults(
 );
 ```
 
+### Push reports and merge/rebase outcomes
+
+`PushCommand::execute_report()` runs `git push --porcelain` and returns one
+entry per ref (`FastForward`, `Forced`, `New`, `Deleted`, `UpToDate`,
+`Rejected(NonFastForward | FetchFirst | Stale | AlreadyExists | RemoteRejected
+{ reason } | ...)`). Rejected refs are entries, not an error; transport and
+auth failures still are. `MergeCommand::execute_outcome()` and
+`RebaseCommand::execute_outcome()` return `Completed`, `FastForward`,
+`UpToDate` or `Conflict { paths, rerere_resolved }`; git refusing to start is
+still an `Err`.
+
+```rust
+use git_spawn::outcome::{IntegrationOutcome, PushRefStatus, PushRejection};
+
+let report = repo.push().execute_report().await?;
+for r in report.rejected() {
+    if r.status == PushRefStatus::Rejected(PushRejection::FetchFirst) {
+        // fetch, rebase, push again
+    }
+}
+if let IntegrationOutcome::Conflict { paths, .. } =
+    repo.rebase().upstream("origin/main").execute_outcome().await?
+{
+    eprintln!("conflicts in {paths:?}");
+}
+```
+
 ### Failure kinds
 
 `Error::kind()` classifies any error into a `GitFailureKind`, so callers don't

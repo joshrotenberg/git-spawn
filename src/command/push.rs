@@ -87,6 +87,8 @@ pub struct PushCommand {
     pub atomic: bool,
     /// `--quiet`.
     pub quiet: bool,
+    /// `--porcelain`.
+    pub porcelain: bool,
     /// `--no-verify`.
     pub no_verify: bool,
     /// `--recurse-submodules=<mode>`.
@@ -190,6 +192,43 @@ impl PushCommand {
         self.atomic = true;
         self
     }
+    /// `--porcelain`: machine-readable per-ref output on stdout. Prefer
+    /// [`execute_report`](Self::execute_report), which parses it.
+    pub fn porcelain(&mut self) -> &mut Self {
+        self.porcelain = true;
+        self
+    }
+
+    /// Push and return a per-ref [`PushReport`](crate::outcome::PushReport).
+    ///
+    /// Runs `git push --porcelain` under `LC_ALL=C` (and without
+    /// `--quiet`, which would hide the report). Refs the remote rejected are
+    /// [`Rejected`](crate::outcome::PushRefStatus::Rejected) entries: exit 1
+    /// with at least one ref reported returns `Ok`, so refs that did update
+    /// in the same push are visible too.
+    ///
+    /// Failures before any ref is reported (no such remote, unreachable
+    /// host, authentication, a deletion of a missing remote ref) stay an
+    /// `Err`; see [`Error::kind`](crate::Error::kind).
+    pub async fn execute_report(&self) -> Result<crate::outcome::PushReport> {
+        let mut command = self.clone();
+        command.porcelain = true;
+        command.quiet = false;
+        command.c_locale();
+        let output = command.execute_raw_unchecked().await?;
+        let report = crate::outcome::parse_push_porcelain(&output.stdout_str());
+        let rejected_only = matches!(output.status, crate::ProcessStatus::Exited { code: 1 })
+            && !report.refs.is_empty();
+        if output.success || rejected_only {
+            return Ok(report);
+        }
+        let rendered = std::iter::once("git".to_string())
+            .chain(command.build_command_args())
+            .collect::<Vec<_>>()
+            .join(" ");
+        Err(crate::Error::from_command_output(rendered, output))
+    }
+
     /// `--quiet`.
     pub fn quiet(&mut self) -> &mut Self {
         self.quiet = true;
@@ -263,6 +302,9 @@ impl GitCommand for PushCommand {
         }
         if self.quiet {
             args.push("--quiet".into());
+        }
+        if self.porcelain {
+            args.push("--porcelain".into());
         }
         if self.no_verify {
             args.push("--no-verify".into());

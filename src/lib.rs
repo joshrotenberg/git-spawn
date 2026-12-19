@@ -161,6 +161,7 @@ pub mod error;
 pub mod execution;
 pub mod failure;
 pub mod git_binary;
+pub mod outcome;
 pub mod output;
 pub mod redirect;
 pub mod runner;

@@ -115,6 +115,32 @@ impl RebaseCommand {
         self
     }
 
+    /// Run the rebase and report how it ended, with conflicts as a value.
+    ///
+    /// Runs under `LC_ALL=C`. Exit 0 is
+    /// [`UpToDate`](crate::outcome::IntegrationOutcome::UpToDate),
+    /// [`FastForward`](crate::outcome::IntegrationOutcome::FastForward) or
+    /// [`Completed`](crate::outcome::IntegrationOutcome::Completed). A
+    /// non-zero exit that leaves unmerged index entries is
+    /// [`Conflict`](crate::outcome::IntegrationOutcome::Conflict) naming
+    /// them; the rebase stays in progress for you to resolve and
+    /// `--continue`, `--skip` or `--abort`.
+    ///
+    /// Any other failure stays an `Err`: an unknown upstream, local changes
+    /// in the way, or conflicts already present before a fresh rebase
+    /// (checked with one `git diff --diff-filter=U` beforehand).
+    /// `--continue` and `--skip` can stop on the next conflict and report
+    /// `Conflict` again; `--abort` and `--quit` report `Completed`.
+    pub async fn execute_outcome(&self) -> Result<crate::outcome::IntegrationOutcome> {
+        crate::outcome::integrate(
+            self,
+            crate::outcome::Integration::Rebase,
+            self.cont || self.skip,
+            self.abort || self.quit || self.cont || self.skip,
+        )
+        .await
+    }
+
     /// Classify a completed rebase's [`CommandOutput`] into a
     /// [`RebaseResult`](crate::parse::RebaseResult).
     ///
