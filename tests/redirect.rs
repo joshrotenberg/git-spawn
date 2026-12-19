@@ -18,7 +18,11 @@ async fn binary_diff_written_to_a_file_applies_in_another_repository() {
     // Clone at the base commit, before the binary change exists.
     let target_path = tmp.path().join("target");
     let mut clone = CloneCommand::new(source.path().to_string_lossy().into_owned());
-    clone.directory(&target_path);
+    // Keep Windows runners (global core.autocrlf=true) from checking the
+    // base file out with CRLF, which the LF patch would not apply to.
+    clone
+        .directory(&target_path)
+        .global_args(["-c", "core.autocrlf=false"]);
     let target: Repository = clone.execute().await.unwrap();
     common::configure_identity(&target).await;
 
