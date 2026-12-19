@@ -527,6 +527,19 @@ pub fn check_positional(what: &str, value: impl AsRef<OsStr>) -> Result<()> {
     Ok(())
 }
 
+/// Turn the documented "absent" exit codes of a query into `Ok(None)`.
+///
+/// Only [`Error::CommandFailed`] counts: it is produced after git actually
+/// exited with a complete capture. Timeouts, cancellation, capture-limit and
+/// spawn failures stay errors whatever the status.
+pub(crate) fn absent_on<T>(result: Result<T>, absent: &[i32]) -> Result<Option<T>> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(Error::CommandFailed { exit_code, .. }) if absent.contains(&exit_code) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 /// [`check_positional`] for an optional value.
 pub(crate) fn check_optional<V: AsRef<OsStr>>(what: &str, value: &Option<V>) -> Result<()> {
     value

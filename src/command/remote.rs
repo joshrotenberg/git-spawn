@@ -1,7 +1,7 @@
 //! `git remote` — manage set of tracked repositories.
 
-use crate::command::{CommandExecutor, CommandOutput, GitCommand};
-use crate::error::Result;
+use crate::command::{CommandExecutor, CommandOutput, GitCommand, absent_on};
+use crate::error::{Error, Result};
 use async_trait::async_trait;
 
 /// Actions supported by `git remote`.
@@ -179,6 +179,26 @@ impl RemoteCommand {
             action: RemoteAction::Prune(name.into()),
             ..Self::default()
         }
+    }
+
+    /// Run a [`get_url`](Self::get_url) query and return the URL, or `None`
+    /// when no remote has that name.
+    ///
+    /// With [`all`](Self::all), git prints one URL per line; they are
+    /// returned joined by `\n`.
+    ///
+    /// Absence: exit 2 (no such remote). Every other non-zero exit, such as
+    /// 128 outside a repository, and every timeout, cancellation or
+    /// capture-limit failure stays an `Err`.
+    ///
+    /// Returns [`Error::InvalidConfig`] for any other action.
+    pub async fn execute_url(&self) -> Result<Option<String>> {
+        if !matches!(self.action, RemoteAction::GetUrl { .. }) {
+            return Err(Error::invalid_config(
+                "execute_url only applies to remote get-url",
+            ));
+        }
+        Ok(absent_on(self.execute_raw().await, &[2])?.map(|out| out.stdout_trimmed()))
     }
 }
 

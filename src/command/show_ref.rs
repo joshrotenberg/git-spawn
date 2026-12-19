@@ -1,7 +1,7 @@
 //! `git show-ref` — list references in a local repository.
 
-use crate::command::{CommandExecutor, CommandOutput, GitCommand};
-use crate::error::Result;
+use crate::command::{CommandExecutor, CommandOutput, GitCommand, absent_on};
+use crate::error::{Error, Result};
 use async_trait::async_trait;
 
 /// Builder for `git show-ref`.
@@ -95,6 +95,31 @@ impl ShowRefCommand {
     pub fn quiet(&mut self) -> &mut Self {
         self.quiet = true;
         self
+    }
+
+    /// Return whether every pattern names an existing ref.
+    ///
+    /// Runs `show-ref --verify --quiet <ref>...`, so each pattern must be a
+    /// full ref name such as `refs/heads/main` (not a short name or glob).
+    /// `--verify` is used rather than `--exists` because it works on every
+    /// git version this crate supports.
+    ///
+    /// Absence: exit 1 (at least one ref does not exist) returns `Ok(false)`.
+    /// Every other non-zero exit, such as 128 outside a repository, and every
+    /// timeout, cancellation or capture-limit failure stays an `Err`.
+    ///
+    /// Returns [`Error::InvalidConfig`] without any patterns.
+    pub async fn execute_exists(&self) -> Result<bool> {
+        if self.patterns.is_empty() {
+            return Err(Error::invalid_config(
+                "show-ref: execute_exists needs at least one ref",
+            ));
+        }
+        let mut command = self.clone();
+        command.verify = true;
+        command.quiet = true;
+        command.exists = false;
+        Ok(absent_on(command.execute_raw().await, &[1])?.is_some())
     }
 }
 
