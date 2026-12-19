@@ -428,7 +428,12 @@ pub(crate) async fn run_with_targets(
     let mut owned = OwnedChild::new(child);
     #[cfg(windows)]
     {
-        match WindowsJob::assign(&owned.child) {
+        let assigned = owned
+            .child
+            .raw_handle()
+            .ok_or_else(|| io::Error::other("spawned process has no handle"))
+            .and_then(WindowsJob::assign);
+        match assigned {
             Ok(job) => owned.job = Some(job),
             Err(error) => {
                 let kind = ExecutionFailureKind::Containment {
@@ -437,7 +442,12 @@ pub(crate) async fn run_with_targets(
                 return Err(cleanup_without_pipes(&mut owned, kind, cleanup_timeout).await);
             }
         }
-        if let Err(error) = resume_process(&owned.child) {
+        let resumed = owned
+            .child
+            .id()
+            .ok_or_else(|| io::Error::other("spawned process has no id"))
+            .and_then(resume_process);
+        if let Err(error) = resumed {
             let kind = ExecutionFailureKind::Containment {
                 message: error.to_string(),
             };
@@ -687,7 +697,7 @@ async fn read_pipe<R: AsyncRead + Unpin>(
     }
 }
 
-fn append_limited(
+pub(crate) fn append_limited(
     dst: &mut Vec<u8>,
     bytes: &[u8],
     limit: Option<usize>,
@@ -698,7 +708,7 @@ fn append_limited(
     exceeded.map(|limit| ExecutionFailureKind::CaptureLimit { stream, limit })
 }
 
-fn append_partial(dst: &mut Vec<u8>, bytes: &[u8], limit: Option<usize>) -> bool {
+pub(crate) fn append_partial(dst: &mut Vec<u8>, bytes: &[u8], limit: Option<usize>) -> bool {
     let count = limit.map_or(bytes.len(), |max| {
         max.saturating_sub(dst.len()).min(bytes.len())
     });
@@ -754,14 +764,14 @@ async fn wait_for_deadline(deadline: Option<Instant>) {
     }
 }
 
-fn cleanup_deadline(timeout: Duration) -> Instant {
+pub(crate) fn cleanup_deadline(timeout: Duration) -> Instant {
     let now = Instant::now();
     // The duration was validated before spawn. If the representable Instant
     // range changes while the process runs, expire cleanup immediately.
     now.checked_add(timeout).unwrap_or(now)
 }
 
-fn map_spawn_error(error: io::Error) -> Error {
+pub(crate) fn map_spawn_error(error: io::Error) -> Error {
     // ENOENT can refer to the configured working directory just as readily
     // as the executable. The OS error alone cannot prove Git is absent.
     Error::Io {
@@ -771,7 +781,7 @@ fn map_spawn_error(error: io::Error) -> Error {
 }
 
 #[cfg(unix)]
-fn kill_process_group(pid: u32) -> TerminationOutcome {
+pub(crate) fn kill_process_group(pid: u32) -> TerminationOutcome {
     let Ok(pgid) = i32::try_from(pid) else {
         return TerminationOutcome::Unavailable;
     };
@@ -830,7 +840,7 @@ async fn cleanup_without_pipes(
 }
 
 #[cfg(windows)]
-fn resume_process(child: &Child) -> io::Result<()> {
+pub(crate) fn resume_process(pid: u32) -> io::Result<()> {
     use std::mem::{size_of, zeroed};
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
@@ -839,9 +849,6 @@ fn resume_process(child: &Child) -> io::Result<()> {
     };
     use windows_sys::Win32::System::Threading::{OpenThread, ResumeThread, THREAD_SUSPEND_RESUME};
 
-    let pid = child
-        .id()
-        .ok_or_else(|| io::Error::other("spawned process has no id"))?;
     // SAFETY: returned system handle is owned and closed on all paths.
     let raw = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
     if raw == INVALID_HANDLE_VALUE {
@@ -872,13 +879,13 @@ fn resume_process(child: &Child) -> io::Result<()> {
 }
 
 #[cfg(windows)]
-struct WindowsJob {
+pub(crate) struct WindowsJob {
     handle: std::os::windows::io::OwnedHandle,
 }
 
 #[cfg(windows)]
 impl WindowsJob {
-    fn assign(child: &Child) -> io::Result<Self> {
+    pub(crate) fn assign(process: std::os::windows::io::RawHandle) -> io::Result<Self> {
         use std::os::windows::io::{AsRawHandle, FromRawHandle};
         use std::ptr::null;
         use windows_sys::Win32::System::JobObjects::{AssignProcessToJobObject, CreateJobObjectW};
@@ -890,16 +897,13 @@ impl WindowsJob {
             handle: unsafe { std::os::windows::io::OwnedHandle::from_raw_handle(raw) },
         };
         job.set_kill_on_close(true)?;
-        let process = child
-            .raw_handle()
-            .ok_or_else(|| io::Error::other("spawned process has no handle"))?;
         if unsafe { AssignProcessToJobObject(job.handle.as_raw_handle(), process) } == 0 {
             return Err(io::Error::last_os_error());
         }
         Ok(job)
     }
 
-    fn disarm(&self) -> io::Result<()> {
+    pub(crate) fn disarm(&self) -> io::Result<()> {
         self.set_kill_on_close(false)
     }
 
@@ -930,7 +934,7 @@ impl WindowsJob {
         }
     }
 
-    fn terminate(&self) -> TerminationOutcome {
+    pub(crate) fn terminate(&self) -> TerminationOutcome {
         use std::os::windows::io::AsRawHandle;
         use windows_sys::Win32::System::JobObjects::TerminateJobObject;
         if unsafe { TerminateJobObject(self.handle.as_raw_handle(), 1) } != 0 {

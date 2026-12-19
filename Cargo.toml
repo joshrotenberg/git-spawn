@@ -19,6 +19,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = ["parse"]
+blocking = []
 parse = []
 serde = ["dep:serde"]
 workflow = ["parse"]
@@ -58,3 +59,34 @@ tokio-test = "0.4"
 tempfile = "3.0"
 tracing-subscriber = "0.3"
 serial_test = "3.3.1"
+
+# These targets use the typed parsers. Declaring the feature lets
+# `cargo test --no-default-features --features blocking` skip them instead
+# of failing to compile.
+[[example]]
+name = "status_summary"
+required-features = ["parse"]
+
+[[example]]
+name = "commit_counter"
+required-features = ["parse"]
+
+[[example]]
+name = "clone_and_log"
+required-features = ["parse"]
+
+[[test]]
+name = "advanced_args"
+required-features = ["parse"]
+
+[[test]]
+name = "extended_plumbing"
+required-features = ["parse"]
+
+[[test]]
+name = "advanced"
+required-features = ["parse"]
+
+[[test]]
+name = "porcelain"
+required-features = ["parse"]

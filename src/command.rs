@@ -256,6 +256,41 @@ pub trait GitCommand {
         self.get_executor().execute_command_os_unchecked(args).await
     }
 
+    /// Run the command synchronously and decode its output, without an async
+    /// runtime. Same argv, environment, output and errors as
+    /// [`execute`](Self::execute).
+    ///
+    /// See [`crate::blocking`].
+    #[cfg(feature = "blocking")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "blocking")))]
+    fn execute_blocking(&self) -> Result<Self::Output>
+    where
+        Self: Sync,
+    {
+        crate::blocking::block_on(self.execute())
+    }
+
+    /// Blocking counterpart of [`execute_raw`](Self::execute_raw).
+    #[cfg(feature = "blocking")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "blocking")))]
+    fn execute_raw_blocking(&self) -> Result<CommandOutput>
+    where
+        Self: Sync,
+    {
+        crate::blocking::block_on(self.execute_raw())
+    }
+
+    /// Blocking counterpart of
+    /// [`execute_raw_unchecked`](Self::execute_raw_unchecked).
+    #[cfg(feature = "blocking")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "blocking")))]
+    fn execute_raw_unchecked_blocking(&self) -> Result<CommandOutput>
+    where
+        Self: Sync,
+    {
+        crate::blocking::block_on(self.execute_raw_unchecked())
+    }
+
     /// Run the command, sending stdout and stderr to the given sinks instead
     /// of (or as well as) capturing them. Non-zero exit is an error, as for
     /// [`execute_raw`](Self::execute_raw).
@@ -769,6 +804,26 @@ impl CommandExecutor {
         Ok(output)
     }
 
+    /// Blocking counterpart of
+    /// [`execute_command_os`](Self::execute_command_os). See
+    /// [`crate::blocking`].
+    #[cfg(feature = "blocking")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "blocking")))]
+    pub fn execute_command_os_blocking(&self, args: Vec<OsString>) -> Result<CommandOutput> {
+        crate::blocking::block_on(self.execute_command_os(args))
+    }
+
+    /// Blocking counterpart of
+    /// [`execute_command_os_unchecked`](Self::execute_command_os_unchecked).
+    #[cfg(feature = "blocking")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "blocking")))]
+    pub fn execute_command_os_unchecked_blocking(
+        &self,
+        args: Vec<OsString>,
+    ) -> Result<CommandOutput> {
+        crate::blocking::block_on(self.execute_command_os_unchecked(args))
+    }
+
     /// Spawn `git` with `args` followed by any raw args, returning captured
     /// output regardless of the process's exit status.
     ///
@@ -907,15 +962,35 @@ impl CommandExecutor {
             StdinMode::Bytes(bytes) => Some(bytes.as_slice()),
             StdinMode::Null | StdinMode::Inherit => None,
         };
-        let result = crate::execution::run(
-            self.build_command(all_args),
-            input,
-            self.timeout,
-            self.cancellation.as_ref(),
-            self.output_limits,
-            self.cleanup_timeout,
-        )
-        .await;
+        #[cfg(feature = "blocking")]
+        let blocking = crate::blocking::is_active();
+        #[cfg(not(feature = "blocking"))]
+        let blocking = false;
+        let result = if blocking {
+            #[cfg(feature = "blocking")]
+            {
+                crate::blocking::run(
+                    self.build_std_command(all_args),
+                    input,
+                    self.timeout,
+                    self.cancellation.as_ref(),
+                    self.output_limits,
+                    self.cleanup_timeout,
+                )
+            }
+            #[cfg(not(feature = "blocking"))]
+            unreachable!("blocking mode requires the blocking feature")
+        } else {
+            crate::execution::run(
+                self.build_command(all_args),
+                input,
+                self.timeout,
+                self.cancellation.as_ref(),
+                self.output_limits,
+                self.cleanup_timeout,
+            )
+            .await
+        };
 
         match &result {
             Ok(output) => debug!(
@@ -946,7 +1021,16 @@ impl CommandExecutor {
     /// if the child handle is dropped without an explicit kill, the direct
     /// child is still terminated rather than leaked.
     fn build_command(&self, all_args: &[OsString]) -> TokioCommand {
-        let mut cmd = TokioCommand::new("git");
+        let mut cmd = TokioCommand::from(self.build_std_command(all_args));
+        cmd.kill_on_drop(true);
+        cmd
+    }
+
+    /// The configured subprocess as a [`std::process::Command`]: args, cwd,
+    /// env, piped output, stdin policy and (on Unix) a new process group.
+    /// Shared by the async and blocking paths.
+    pub(crate) fn build_std_command(&self, all_args: &[OsString]) -> std::process::Command {
+        let mut cmd = std::process::Command::new("git");
         cmd.args(all_args)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -974,9 +1058,10 @@ impl CommandExecutor {
 
         // Run git as the leader of a new process group (pgid == child pid).
         #[cfg(unix)]
-        cmd.process_group(0);
-
-        cmd.kill_on_drop(true);
+        {
+            use std::os::unix::process::CommandExt;
+            cmd.process_group(0);
+        }
         cmd
     }
 }
@@ -1758,5 +1843,153 @@ mod tests {
         }
         // SAFETY: this closes exactly the handle returned by OpenProcess.
         unsafe { CloseHandle(process) };
+    }
+
+    /// Prepare a repository whose `pre-commit` hook runs `hook_body`, using
+    /// only blocking execution (no runtime in these tests).
+    #[cfg(feature = "blocking")]
+    fn blocking_repo_with_pre_commit(path: &std::path::Path, hook_body: &str) {
+        let run = |args: &[&str]| {
+            CommandExecutor::new()
+                .cwd(path)
+                .execute_command_os_blocking(args.iter().map(OsString::from).collect())
+                .unwrap()
+        };
+        let hooks_dir = path.join("hooks-under-test");
+        std::fs::create_dir(&hooks_dir).unwrap();
+        run(&["init", "-q"]);
+        run(&["config", "user.email", "test@example.com"]);
+        run(&["config", "user.name", "Test"]);
+        run(&["config", "commit.gpgsign", "false"]);
+        run(&["config", "core.hooksPath", hooks_dir.to_str().unwrap()]);
+        std::fs::write(path.join("file.txt"), "hi").unwrap();
+        run(&["add", "."]);
+        let hook = hooks_dir.join("pre-commit");
+        std::fs::write(&hook, hook_body).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+
+    #[cfg(feature = "blocking")]
+    fn assert_timed_out(err: &Error) {
+        assert!(
+            matches!(err, Error::Execution { failure } if matches!(failure.kind, crate::execution::ExecutionFailureKind::TimedOut { .. }) && failure.cleanup.direct_child_reaped),
+            "expected a reaped timeout, got {err:?}"
+        );
+    }
+
+    #[cfg(all(unix, feature = "blocking"))]
+    #[test]
+    fn blocking_timeout_kills_process_group() {
+        use std::time::Instant;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path();
+        let pidfile = path.join("grandchild.pid");
+        blocking_repo_with_pre_commit(
+            path,
+            &format!(
+                "#!/bin/sh\nsleep 300 &\necho $! > \"{}\"\nwait\n",
+                pidfile.display()
+            ),
+        );
+
+        let started = Instant::now();
+        let err = CommandExecutor::new()
+            .cwd(path)
+            .timeout(Duration::from_millis(1500))
+            .execute_command_os_blocking(vec!["commit".into(), "-m".into(), "x".into()])
+            .unwrap_err();
+        assert_timed_out(&err);
+        assert!(started.elapsed() < Duration::from_secs(10));
+
+        let grandchild: i32 = std::fs::read_to_string(&pidfile)
+            .expect("hook should have written the grandchild pid")
+            .trim()
+            .parse()
+            .expect("pidfile should contain a pid");
+        let is_alive = |pid: i32| {
+            #[cfg(target_os = "linux")]
+            if let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+                if let Some((_, rest)) = stat.rsplit_once(") ") {
+                    if rest.starts_with('Z') || rest.starts_with('X') {
+                        return false;
+                    }
+                }
+            }
+            // SAFETY: a zero signal queries this fixture PID's existence.
+            unsafe { libc::kill(pid, 0) == 0 }
+        };
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while is_alive(grandchild) {
+            assert!(
+                Instant::now() < deadline,
+                "grandchild pid {grandchild} survived the blocking timeout"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    #[cfg(all(windows, feature = "blocking"))]
+    #[test]
+    fn blocking_timeout_kills_windows_job_descendants() {
+        use std::time::Instant;
+        use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
+        use windows_sys::Win32::System::Threading::{
+            GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path();
+        let pidfile = path.join("grandchild.pid");
+        let pidfile_arg = pidfile.to_string_lossy().replace('\\', "/");
+        let helper = std::env::current_exe()
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        blocking_repo_with_pre_commit(
+            path,
+            &format!(
+                "#!/bin/sh\n\"{helper}\" command::tests::windows_detached_descendant_helper --ignored --exact\n"
+            ),
+        );
+
+        let err = CommandExecutor::new()
+            .cwd(path)
+            .with_env("GIT_SPAWN_WINDOWS_DESCENDANT_PIDFILE", pidfile_arg)
+            .timeout(Duration::from_secs(5))
+            .execute_command_os_blocking(vec!["commit".into(), "-m".into(), "x".into()])
+            .unwrap_err();
+        assert_timed_out(&err);
+
+        let grandchild: u32 = std::fs::read_to_string(&pidfile)
+            .expect("hook should have written the grandchild pid")
+            .trim()
+            .parse()
+            .expect("pidfile should contain a pid");
+        let is_alive = |pid| {
+            // SAFETY: OpenProcess either returns a handle owned below or null.
+            let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+            if process.is_null() {
+                return false;
+            }
+            let mut code = 0;
+            // SAFETY: process is a valid open handle and code is writable.
+            let queried = unsafe { GetExitCodeProcess(process, &mut code) };
+            // SAFETY: this closes exactly the handle returned by OpenProcess.
+            unsafe { CloseHandle(process) };
+            queried != 0 && code == STILL_ACTIVE as u32
+        };
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while is_alive(grandchild) {
+            assert!(
+                Instant::now() < deadline,
+                "grandchild pid {grandchild} survived the blocking timeout"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 }

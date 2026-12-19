@@ -122,7 +122,7 @@ fn numbered_suffix(key: &str, prefix: &str) -> bool {
 }
 
 /// Apply `base` to a command that would otherwise inherit everything.
-pub(crate) fn apply_base(base: EnvironmentBase, cmd: &mut tokio::process::Command) {
+pub(crate) fn apply_base(base: EnvironmentBase, cmd: &mut std::process::Command) {
     match base {
         EnvironmentBase::Inherit => {}
         EnvironmentBase::ScrubGit => {

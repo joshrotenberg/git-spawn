@@ -452,6 +452,27 @@ Match `Error::Execution` for runtime timeout/cancellation; `Error::Timeout`
 remains a legacy manually constructible variant. These changes require a
 compatible version boundary before publishing.
 
+### Blocking execution (opt-in)
+
+With the `blocking` feature, every command also has `execute_blocking()`,
+`execute_raw_blocking()`, and `execute_raw_unchecked_blocking()`. They use the
+same builder, arguments, environment, decoded output, and errors as the async
+methods, but run `git` with `std::process` on the calling thread, so no tokio
+runtime is needed (a CLI hook process, or code inside `spawn_blocking`).
+Timeouts, cancellation, output limits, and process-group / Job Object cleanup
+behave as in the async path. Redirected output is async-only.
+
+```rust
+use git_spawn::{GitCommand, Repository};
+
+fn main() -> git_spawn::Result<()> {
+    let repo = Repository::open(".")?;
+    let head = repo.rev_parse().arg("HEAD").execute_blocking()?;
+    println!("{head}");
+    Ok(())
+}
+```
+
 ## Feature flags
 
 | Flag       | Default | Purpose                                                                |
@@ -459,6 +480,7 @@ compatible version boundary before publishing.
 | `parse`    |   on    | All typed output parsers listed above                                  |
 | `serde`    |   off   | `Serialize` / `Deserialize` derives on parsed and workflow value types |
 | `workflow` |   off   | All higher-level helpers listed above; implies `parse`                  |
+| `blocking` |   off   | `execute_blocking()` and friends: same builders, run with `std::process`, no async runtime needed |
 
 ## Contributing
 
