@@ -31,6 +31,7 @@
 //! ```
 
 use crate::command::CommandExecutor;
+use crate::env::EnvironmentBase;
 use std::ffi::{OsStr, OsString};
 
 /// Path used for `core.hooksPath` by [`CommandDefaults::no_hooks`].
@@ -48,6 +49,7 @@ pub const NULL_HOOKS_PATH: &str = "/dev/null";
 pub struct CommandDefaults {
     global_args: Vec<OsString>,
     env: Vec<(OsString, Option<OsString>)>,
+    env_base: EnvironmentBase,
 }
 
 impl std::fmt::Debug for CommandDefaults {
@@ -57,6 +59,7 @@ impl std::fmt::Debug for CommandDefaults {
         f.debug_struct("CommandDefaults")
             .field("global_argument_count", &self.global_args.len())
             .field("environment_update_count", &self.env.len())
+            .field("env_base", &self.env_base)
             .finish()
     }
 }
@@ -135,12 +138,44 @@ impl CommandDefaults {
         self
     }
 
+    /// Start every command from an empty environment.
+    ///
+    /// Combine with [`env_passthrough`](Self::env_passthrough) and
+    /// [`env`](Self::env) for an allow-list. See [`crate::env`].
+    #[must_use]
+    pub fn env_clear(mut self) -> Self {
+        self.env_base = self.env_base.max(EnvironmentBase::Clear);
+        self
+    }
+
+    /// Drop Git's repository-locating and config-injecting variables from
+    /// every command's inherited environment.
+    ///
+    /// See [`SCRUBBED_GIT_VARIABLES`](crate::env::SCRUBBED_GIT_VARIABLES).
+    #[must_use]
+    pub fn scrub_git_env(mut self) -> Self {
+        self.env_base = self.env_base.max(EnvironmentBase::ScrubGit);
+        self
+    }
+
+    /// Copy one variable from the parent's environment, read now, as an
+    /// explicit update. A variable the parent does not have is left unset.
+    #[must_use]
+    pub fn env_passthrough(mut self, key: impl Into<OsString>) -> Self {
+        let key = key.into();
+        if let Some(value) = std::env::var_os(&key) {
+            self.env.push((key, Some(value)));
+        }
+        self
+    }
+
     /// Append every argument and environment update of `other` after this
-    /// value's own.
+    /// value's own. The more restrictive [`EnvironmentBase`] is kept.
     #[must_use]
     pub fn merge(mut self, other: &CommandDefaults) -> Self {
         self.global_args.extend(other.global_args.iter().cloned());
         self.env.extend(other.env.iter().cloned());
+        self.env_base = self.env_base.max(other.env_base);
         self
     }
 
@@ -156,10 +191,18 @@ impl CommandDefaults {
         &self.env
     }
 
+    /// The starting environment these defaults request.
+    #[must_use]
+    pub fn get_env_base(&self) -> EnvironmentBase {
+        self.env_base
+    }
+
     /// Whether these defaults change nothing.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.global_args.is_empty() && self.env.is_empty()
+        self.global_args.is_empty()
+            && self.env.is_empty()
+            && self.env_base == EnvironmentBase::Inherit
     }
 
     /// Insert these defaults ahead of the executor's existing global
@@ -167,8 +210,10 @@ impl CommandDefaults {
     ///
     /// Because the defaults are inserted at the front, values already on the
     /// executor (and values added later) still come after them, whatever the
-    /// call order.
+    /// call order. The executor keeps the more restrictive of the two
+    /// environment bases.
     pub fn apply_to(&self, executor: &mut CommandExecutor) {
+        executor.restrict_env_base(self.env_base);
         executor
             .global_args
             .splice(0..0, self.global_args.iter().cloned());
@@ -251,6 +296,22 @@ mod tests {
         );
         assert_eq!(merged.get_global_args().len(), 5);
         assert_eq!(merged.get_env().len(), 1);
+    }
+
+    #[test]
+    fn env_base_only_tightens() {
+        let mut executor = CommandExecutor::new().env_clear();
+        CommandDefaults::new()
+            .scrub_git_env()
+            .apply_to(&mut executor);
+        assert_eq!(executor.env_base, EnvironmentBase::Clear);
+
+        let mut executor = CommandExecutor::new();
+        CommandDefaults::new()
+            .scrub_git_env()
+            .apply_to(&mut executor);
+        assert_eq!(executor.env_base, EnvironmentBase::ScrubGit);
+        assert!(!CommandDefaults::new().scrub_git_env().is_empty());
     }
 
     #[test]

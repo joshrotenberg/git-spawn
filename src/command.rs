@@ -105,6 +105,7 @@
 //! # }
 //! ```
 
+use crate::env::EnvironmentBase;
 use crate::error::{Error, Result};
 use crate::execution::{CancellationToken, OutputLimits};
 pub use crate::output::{CommandOutput, ProcessStatus};
@@ -326,6 +327,37 @@ pub trait GitCommand {
         self
     }
 
+    /// Start the child from an empty environment. Explicit
+    /// [`env`](Self::env) and [`env_passthrough`](Self::env_passthrough)
+    /// updates still apply.
+    ///
+    /// See [`crate::env`] for how this combines with defaults.
+    fn env_clear(&mut self) -> &mut Self {
+        self.get_executor_mut()
+            .restrict_env_base(EnvironmentBase::Clear);
+        self
+    }
+
+    /// Drop Git's repository-locating and config-injecting variables from
+    /// the inherited environment, keeping everything else.
+    ///
+    /// See [`SCRUBBED_GIT_VARIABLES`](crate::env::SCRUBBED_GIT_VARIABLES)
+    /// for the list. Explicit [`env`](Self::env) updates still apply.
+    fn scrub_git_env(&mut self) -> &mut Self {
+        self.get_executor_mut()
+            .restrict_env_base(EnvironmentBase::ScrubGit);
+        self
+    }
+
+    /// Copy one variable from the parent's current environment as an
+    /// explicit update. Useful after [`env_clear`](Self::env_clear) to build
+    /// an allow-list. The value is read when this method is called; a
+    /// variable the parent does not have is left unset.
+    fn env_passthrough(&mut self, key: impl Into<OsString>) -> &mut Self {
+        self.get_executor_mut().push_passthrough(key.into());
+        self
+    }
+
     /// Cap execution time. Expiry returns [`Error::Execution`] with a timeout
     /// reason, partial capture, and cleanup observations; it does not undo Git.
     fn with_timeout(&mut self, timeout: Duration) -> &mut Self {
@@ -413,7 +445,12 @@ impl std::fmt::Debug for StdinMode {
 }
 
 /// Shared machinery used by every [`GitCommand`] to spawn `git`.
+///
+/// Fields are public for inspection and adjustment, but the struct is
+/// `#[non_exhaustive]`: construct it with [`CommandExecutor::new`] or
+/// [`Default`].
 #[derive(Clone)]
+#[non_exhaustive]
 pub struct CommandExecutor {
     /// Ordered Git-global arguments inserted before the typed subcommand.
     pub global_args: Vec<OsString>,
@@ -424,6 +461,8 @@ pub struct CommandExecutor {
     /// Ordered child-only environment updates: `None` removes a variable.
     /// The last update wins using the platform's environment-key semantics.
     pub env: Vec<(OsString, Option<OsString>)>,
+    /// Starting environment before `env` updates; inherits by default.
+    pub env_base: EnvironmentBase,
     /// Optional execution timeout.
     pub timeout: Option<Duration>,
     /// Input policy, defaulting to EOF.
@@ -443,6 +482,7 @@ impl Default for CommandExecutor {
             raw_args: Vec::new(),
             cwd: None,
             env: Vec::new(),
+            env_base: EnvironmentBase::Inherit,
             timeout: DEFAULT_COMMAND_TIMEOUT,
             stdin: StdinMode::Null,
             cancellation: None,
@@ -459,6 +499,7 @@ impl std::fmt::Debug for CommandExecutor {
             .field("raw_argument_count", &self.raw_args.len())
             .field("has_cwd", &self.cwd.is_some())
             .field("environment_update_count", &self.env.len())
+            .field("env_base", &self.env_base)
             .field("timeout", &self.timeout)
             .field("stdin", &self.stdin)
             .field("has_cancellation_token", &self.cancellation.is_some())
@@ -494,6 +535,42 @@ impl CommandExecutor {
     pub fn env_remove(mut self, key: impl Into<OsString>) -> Self {
         self.env.push((key.into(), None));
         self
+    }
+
+    /// Builder: start the child from an empty environment.
+    #[must_use]
+    pub fn env_clear(mut self) -> Self {
+        self.restrict_env_base(EnvironmentBase::Clear);
+        self
+    }
+
+    /// Builder: drop Git's repository-locating and config-injecting
+    /// variables from the inherited environment.
+    #[must_use]
+    pub fn scrub_git_env(mut self) -> Self {
+        self.restrict_env_base(EnvironmentBase::ScrubGit);
+        self
+    }
+
+    /// Builder: copy one variable from the parent's current environment as
+    /// an explicit update.
+    #[must_use]
+    pub fn env_passthrough(mut self, key: impl Into<OsString>) -> Self {
+        self.push_passthrough(key.into());
+        self
+    }
+
+    /// Use `base` if it is more restrictive than the current base.
+    ///
+    /// Bases only tighten: see [`EnvironmentBase`].
+    pub fn restrict_env_base(&mut self, base: EnvironmentBase) {
+        self.env_base = self.env_base.max(base);
+    }
+
+    fn push_passthrough(&mut self, key: OsString) {
+        if let Some(value) = std::env::var_os(&key) {
+            self.env.push((key, Some(value)));
+        }
     }
 
     /// Builder: set the timeout.
@@ -759,6 +836,7 @@ impl CommandExecutor {
         if let Some(dir) = &self.cwd {
             cmd.current_dir(dir);
         }
+        crate::env::apply_base(self.env_base, &mut cmd);
         for (key, value) in &self.env {
             match value {
                 Some(value) => {
