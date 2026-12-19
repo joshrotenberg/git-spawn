@@ -91,7 +91,7 @@ impl<'a> BranchOps<'a> {
         cmd.pattern("refs/heads/")
             .format("%(refname:short)".to_string())
             .merged(into.to_string());
-        cmd.current_dir(self.repo.path());
+        self.repo.scope_command(&mut cmd);
         let out = cmd.execute().await?;
 
         let mut deleted = Vec::new();
@@ -101,7 +101,7 @@ impl<'a> BranchOps<'a> {
             }
             let mut del = BranchCommand::new();
             del.delete(name);
-            del.current_dir(self.repo.path());
+            self.repo.scope_command(&mut del);
             del.execute().await?;
             deleted.push(name.to_string());
         }
@@ -112,7 +112,7 @@ impl<'a> BranchOps<'a> {
     pub async fn rename(&self, from: impl Into<String>, to: impl Into<String>) -> Result<()> {
         let mut cmd = BranchCommand::new();
         cmd.rename(from, to);
-        cmd.current_dir(self.repo.path());
+        self.repo.scope_command(&mut cmd);
         cmd.execute().await?;
         Ok(())
     }
@@ -121,7 +121,7 @@ impl<'a> BranchOps<'a> {
         let mut cmd = ForEachRefCommand::new();
         cmd.format(FORMAT.to_string())
             .pattern(pattern.unwrap_or_else(|| "refs/heads/".to_string()));
-        cmd.current_dir(self.repo.path());
+        self.repo.scope_command(&mut cmd);
         let out = cmd.execute().await?;
         parse_branches(&out.stdout_str())
     }

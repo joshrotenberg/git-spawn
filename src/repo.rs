@@ -59,6 +59,7 @@ use crate::command::{
     update_ref::UpdateRefCommand, var::VarCommand, verify_commit::VerifyCommitCommand,
     verify_tag::VerifyTagCommand, worktree::WorktreeCommand, write_tree::WriteTreeCommand,
 };
+use crate::defaults::CommandDefaults;
 use crate::error::{Error, Result};
 use std::path::{Path, PathBuf};
 
@@ -76,9 +77,14 @@ fn looks_like_git_dir(path: &Path) -> bool {
 /// a `.git` directory (or file, for worktrees/submodules) exists at the
 /// path, or that the path itself looks like a git directory (a bare
 /// repository).
+///
+/// A repository can carry [`CommandDefaults`]: Git-global arguments and
+/// environment updates that every command built from it inherits. See
+/// [`Repository::with_defaults`].
 #[derive(Debug, Clone)]
 pub struct Repository {
     path: PathBuf,
+    defaults: CommandDefaults,
 }
 
 impl Repository {
@@ -94,7 +100,7 @@ impl Repository {
         if !path.join(".git").exists() && !looks_like_git_dir(&path) {
             return Err(Error::not_a_repository(path.display().to_string()));
         }
-        Ok(Self { path })
+        Ok(Self::new_unchecked(path))
     }
 
     /// Construct a [`Repository`] for `path` without checking that it exists.
@@ -102,7 +108,53 @@ impl Repository {
     /// Use this when you are about to run `init` or `clone` into the path.
     #[must_use]
     pub fn new_unchecked(path: impl Into<PathBuf>) -> Self {
-        Self { path: path.into() }
+        Self {
+            path: path.into(),
+            defaults: CommandDefaults::default(),
+        }
+    }
+
+    /// Replace the [`CommandDefaults`] that every command built from this
+    /// handle inherits.
+    ///
+    /// Defaults are applied when a command is built, before any per-command
+    /// [`global_arg`](GitCommand::global_arg), [`env`](GitCommand::env) or
+    /// [`env_remove`](GitCommand::env_remove), so per-command values come
+    /// later and take precedence. The high-level helpers
+    /// ([`Repository::branches`], [`Repository::tags`], ...) use the same
+    /// defaults.
+    ///
+    /// ```
+    /// use git_spawn::{CommandDefaults, GitCommand, Repository};
+    ///
+    /// let repo = Repository::new_unchecked("/repo")
+    ///     .with_defaults(CommandDefaults::new().config("core.fsmonitor", "false"));
+    /// let status = repo.status();
+    /// assert_eq!(status.get_executor().global_args, ["-c", "core.fsmonitor=false"]);
+    /// ```
+    #[must_use]
+    pub fn with_defaults(mut self, defaults: CommandDefaults) -> Self {
+        self.defaults = defaults;
+        self
+    }
+
+    /// The [`CommandDefaults`] applied to every command built from this
+    /// handle.
+    #[must_use]
+    pub fn defaults(&self) -> &CommandDefaults {
+        &self.defaults
+    }
+
+    /// Scope a command built elsewhere to this repository: set its working
+    /// directory and apply this handle's [`CommandDefaults`].
+    ///
+    /// Every accessor on [`Repository`] uses this. Call it directly for a
+    /// command constructed through its own constructor, such as
+    /// [`SymbolicRefCommand::read`].
+    pub fn scope_command<'c, C: GitCommand>(&self, command: &'c mut C) -> &'c mut C {
+        command.current_dir(&self.path);
+        command.with_defaults(&self.defaults);
+        command
     }
 
     /// Working-tree or bare repository path.
@@ -153,129 +205,97 @@ impl Repository {
     /// Build an [`AddCommand`] scoped to this repository.
     #[must_use]
     pub fn add(&self) -> AddCommand {
-        let mut c = AddCommand::new();
-        c.current_dir(&self.path);
-        c
+        self.scoped(AddCommand::new())
     }
 
     /// Build a [`CommitCommand`] scoped to this repository.
     #[must_use]
     pub fn commit(&self) -> CommitCommand {
-        let mut c = CommitCommand::new();
-        c.current_dir(&self.path);
-        c
+        self.scoped(CommitCommand::new())
     }
 
     /// Build a [`StatusCommand`] scoped to this repository.
     #[must_use]
     pub fn status(&self) -> StatusCommand {
-        let mut c = StatusCommand::new();
-        c.current_dir(&self.path);
-        c
+        self.scoped(StatusCommand::new())
     }
 
     /// Build a [`LogCommand`] scoped to this repository.
     #[must_use]
     pub fn log(&self) -> LogCommand {
-        let mut c = LogCommand::new();
-        c.current_dir(&self.path);
-        c
+        self.scoped(LogCommand::new())
     }
 
     /// Build a [`DiffCommand`] scoped to this repository.
     #[must_use]
     pub fn diff(&self) -> DiffCommand {
-        let mut c = DiffCommand::new();
-        c.current_dir(&self.path);
-        c
+        self.scoped(DiffCommand::new())
     }
 
     /// Build a [`ShowCommand`] scoped to this repository.
     #[must_use]
     pub fn show(&self) -> ShowCommand {
-        let mut c = ShowCommand::new();
-        c.current_dir(&self.path);
-        c
+        self.scoped(ShowCommand::new())
     }
 
     /// Build a [`BranchCommand`] scoped to this repository.
     #[must_use]
     pub fn branch(&self) -> BranchCommand {
-        let mut c = BranchCommand::new();
-        c.current_dir(&self.path);
-        c
+        self.scoped(BranchCommand::new())
     }
 
     /// Build a [`CheckoutCommand`] scoped to this repository.
     #[must_use]
     pub fn checkout(&self) -> CheckoutCommand {
-        let mut c = CheckoutCommand::new();
-        c.current_dir(&self.path);
-        c
+        self.scoped(CheckoutCommand::new())
     }
 
     /// Build a [`SwitchCommand`] scoped to this repository.
     #[must_use]
     pub fn switch(&self) -> SwitchCommand {
-        let mut c = SwitchCommand::new();
-        c.current_dir(&self.path);
-        c
+        self.scoped(SwitchCommand::new())
     }
 
     /// Build a [`MergeCommand`] scoped to this repository.
     #[must_use]
     pub fn merge(&self) -> MergeCommand {
-        let mut c = MergeCommand::new();
-        c.current_dir(&self.path);
-        c
+        self.scoped(MergeCommand::new())
     }
 
     /// Build a [`RebaseCommand`] scoped to this repository.
     #[must_use]
     pub fn rebase(&self) -> RebaseCommand {
-        let mut c = RebaseCommand::new();
-        c.current_dir(&self.path);
-        c
+        self.scoped(RebaseCommand::new())
     }
 
     /// Build a [`PullCommand`] scoped to this repository.
     #[must_use]
     pub fn pull(&self) -> PullCommand {
-        let mut c = PullCommand::new();
-        c.current_dir(&self.path);
-        c
+        self.scoped(PullCommand::new())
     }
 
     /// Build a [`PushCommand`] scoped to this repository.
     #[must_use]
     pub fn push(&self) -> PushCommand {
-        let mut c = PushCommand::new();
-        c.current_dir(&self.path);
-        c
+        self.scoped(PushCommand::new())
     }
 
     /// Build a [`FetchCommand`] scoped to this repository.
     #[must_use]
     pub fn fetch(&self) -> FetchCommand {
-        let mut c = FetchCommand::new();
-        c.current_dir(&self.path);
-        c
+        self.scoped(FetchCommand::new())
     }
 
     /// Build a [`RemoteCommand`] scoped to this repository.
     #[must_use]
     pub fn remote(&self, action: RemoteCommand) -> RemoteCommand {
-        let mut c = action;
-        c.current_dir(&self.path);
-        c
+        self.scoped(action)
     }
 
     /// Build a [`TagCommand`] scoped to this repository.
     #[must_use]
     pub fn tag(&self) -> TagCommand {
-        let mut c = TagCommand::new();
-        c.current_dir(&self.path);
-        c
+        self.scoped(TagCommand::new())
     }
 
     /// Build a [`NotesCommand`] scoped to this repository.
@@ -285,142 +305,106 @@ impl Repository {
     /// [`NotesCommand::remove`], or [`NotesCommand::prune`].
     #[must_use]
     pub fn notes(&self, action: NotesCommand) -> NotesCommand {
-        let mut c = action;
-        c.current_dir(&self.path);
-        c
+        self.scoped(action)
     }
 
     /// Build a [`StashCommand`] scoped to this repository.
     #[must_use]
     pub fn stash(&self, action: StashCommand) -> StashCommand {
-        let mut c = action;
-        c.current_dir(&self.path);
-        c
+        self.scoped(action)
     }
 
     /// Build a [`ResetCommand`] scoped to this repository.
     #[must_use]
     pub fn reset(&self) -> ResetCommand {
-        let mut c = ResetCommand::new();
-        c.current_dir(&self.path);
-        c
+        self.scoped(ResetCommand::new())
     }
 
     /// Build a [`RestoreCommand`] scoped to this repository.
     #[must_use]
     pub fn restore(&self) -> RestoreCommand {
-        let mut c = RestoreCommand::new();
-        c.current_dir(&self.path);
-        c
+        self.scoped(RestoreCommand::new())
     }
 
     /// Build an [`RmCommand`] scoped to this repository.
     #[must_use]
     pub fn rm(&self) -> RmCommand {
-        let mut c = RmCommand::new();
-        c.current_dir(&self.path);
-        c
+        self.scoped(RmCommand::new())
     }
 
     /// Build an [`MvCommand`] scoped to this repository.
     pub fn mv(&self, src: impl Into<String>, dst: impl Into<String>) -> MvCommand {
-        let mut c = MvCommand::new(src, dst);
-        c.current_dir(&self.path);
-        c
+        self.scoped(MvCommand::new(src, dst))
     }
 
     /// Build a [`CherryPickCommand`] scoped to this repository.
     #[must_use]
     pub fn cherry_pick(&self) -> CherryPickCommand {
-        let mut c = CherryPickCommand::new();
-        c.current_dir(&self.path);
-        c
+        self.scoped(CherryPickCommand::new())
     }
 
     /// Build a [`GrepCommand`] scoped to this repository with the given pattern.
     pub fn grep(&self, pattern: impl Into<String>) -> GrepCommand {
-        let mut c = GrepCommand::new(pattern);
-        c.current_dir(&self.path);
-        c
+        self.scoped(GrepCommand::new(pattern))
     }
 
     /// Build a [`ConfigCommand`] scoped to this repository.
     #[must_use]
     pub fn config(&self, action: ConfigCommand) -> ConfigCommand {
-        let mut c = action;
-        c.current_dir(&self.path);
-        c
+        self.scoped(action)
     }
 
     /// Build a [`ReflogCommand`] scoped to this repository.
     #[must_use]
     pub fn reflog(&self, action: ReflogCommand) -> ReflogCommand {
-        let mut c = action;
-        c.current_dir(&self.path);
-        c
+        self.scoped(action)
     }
 
     /// Build a [`WorktreeCommand`] scoped to this repository.
     #[must_use]
     pub fn worktree(&self, action: WorktreeCommand) -> WorktreeCommand {
-        let mut c = action;
-        c.current_dir(&self.path);
-        c
+        self.scoped(action)
     }
 
     /// Build a [`SubmoduleCommand`] scoped to this repository.
     #[must_use]
     pub fn submodule(&self, action: SubmoduleCommand) -> SubmoduleCommand {
-        let mut c = action;
-        c.current_dir(&self.path);
-        c
+        self.scoped(action)
     }
 
     /// Build a [`BisectCommand`] scoped to this repository.
     #[must_use]
     pub fn bisect(&self, action: BisectCommand) -> BisectCommand {
-        let mut c = action;
-        c.current_dir(&self.path);
-        c
+        self.scoped(action)
     }
 
     /// Build a [`RevParseCommand`] scoped to this repository.
     #[must_use]
     pub fn rev_parse(&self) -> RevParseCommand {
-        let mut c = RevParseCommand::new();
-        c.current_dir(&self.path);
-        c
+        self.scoped(RevParseCommand::new())
     }
 
     /// Build a [`DescribeCommand`] scoped to this repository.
     #[must_use]
     pub fn describe(&self) -> DescribeCommand {
-        let mut c = DescribeCommand::new();
-        c.current_dir(&self.path);
-        c
+        self.scoped(DescribeCommand::new())
     }
 
     /// Build an [`LsFilesCommand`] scoped to this repository.
     #[must_use]
     pub fn ls_files(&self) -> LsFilesCommand {
-        let mut c = LsFilesCommand::new();
-        c.current_dir(&self.path);
-        c
+        self.scoped(LsFilesCommand::new())
     }
 
     /// Build an [`LsTreeCommand`] for `tree`, scoped to this repository.
     pub fn ls_tree(&self, tree: impl Into<String>) -> LsTreeCommand {
-        let mut c = LsTreeCommand::new(tree);
-        c.current_dir(&self.path);
-        c
+        self.scoped(LsTreeCommand::new(tree))
     }
 
     /// Build a [`ShowRefCommand`] scoped to this repository.
     #[must_use]
     pub fn show_ref(&self) -> ShowRefCommand {
-        let mut c = ShowRefCommand::new();
-        c.current_dir(&self.path);
-        c
+        self.scoped(ShowRefCommand::new())
     }
 
     /// Build a [`SymbolicRefCommand`] scoped to this repository.
@@ -429,9 +413,7 @@ impl Repository {
     /// [`SymbolicRefCommand::set`], or [`SymbolicRefCommand::delete`].
     #[must_use]
     pub fn symbolic_ref(&self, action: SymbolicRefCommand) -> SymbolicRefCommand {
-        let mut c = action;
-        c.current_dir(&self.path);
-        c
+        self.scoped(action)
     }
 
     /// Build a [`CatFileCommand`] scoped to this repository.
@@ -442,33 +424,25 @@ impl Repository {
     /// require a particular object type while reading its contents.
     #[must_use]
     pub fn cat_file(&self, action: CatFileCommand) -> CatFileCommand {
-        let mut c = action;
-        c.current_dir(&self.path);
-        c
+        self.scoped(action)
     }
 
     /// Build a [`HashObjectCommand`] scoped to this repository.
     #[must_use]
     pub fn hash_object(&self) -> HashObjectCommand {
-        let mut c = HashObjectCommand::new();
-        c.current_dir(&self.path);
-        c
+        self.scoped(HashObjectCommand::new())
     }
 
     /// Build a [`ForEachRefCommand`] scoped to this repository.
     #[must_use]
     pub fn for_each_ref(&self) -> ForEachRefCommand {
-        let mut c = ForEachRefCommand::new();
-        c.current_dir(&self.path);
-        c
+        self.scoped(ForEachRefCommand::new())
     }
 
     /// Build an [`UpdateRefCommand`] scoped to this repository.
     #[must_use]
     pub fn update_ref(&self) -> UpdateRefCommand {
-        let mut c = UpdateRefCommand::new();
-        c.current_dir(&self.path);
-        c
+        self.scoped(UpdateRefCommand::new())
     }
 
     /// Build an [`AmCommand`] scoped to this repository.
@@ -695,7 +669,7 @@ impl Repository {
     }
 
     fn scoped<C: GitCommand>(&self, mut command: C) -> C {
-        command.current_dir(&self.path);
+        self.scope_command(&mut command);
         command
     }
 }
@@ -736,6 +710,77 @@ mod tests {
     fn new_unchecked_does_not_check() {
         let repo = Repository::new_unchecked("/definitely/not/here");
         assert_eq!(repo.path(), Path::new("/definitely/not/here"));
+    }
+
+    #[test]
+    fn defaults_are_inherited_by_every_built_command_before_per_command_values() {
+        use std::ffi::OsString;
+
+        let repo = Repository::new_unchecked("/tmp/some-repo").with_defaults(
+            CommandDefaults::new()
+                .config("core.fsmonitor", "false")
+                .env("GIT_TERMINAL_PROMPT", "0")
+                .env_remove("GIT_DIR"),
+        );
+        let os = |values: &[&str]| values.iter().map(OsString::from).collect::<Vec<_>>();
+        let default_env = vec![
+            (
+                OsString::from("GIT_TERMINAL_PROMPT"),
+                Some(OsString::from("0")),
+            ),
+            (OsString::from("GIT_DIR"), None),
+        ];
+
+        let status = repo.status();
+        assert_eq!(
+            status.get_executor().global_args,
+            os(&["-c", "core.fsmonitor=false"])
+        );
+        assert_eq!(status.get_executor().env, default_env);
+        assert_eq!(
+            status.get_executor().cwd,
+            Some(PathBuf::from("/tmp/some-repo"))
+        );
+
+        let worktree = repo.worktree(WorktreeCommand::list());
+        assert_eq!(
+            worktree.get_executor().global_args,
+            os(&["-c", "core.fsmonitor=false"])
+        );
+        assert_eq!(worktree.get_executor().env, default_env);
+
+        let mut commit = repo.commit();
+        commit
+            .global_args(["-c", "core.fsmonitor=true"])
+            .env("GIT_TERMINAL_PROMPT", "1");
+        assert_eq!(
+            commit.get_executor().global_args,
+            os(&["-c", "core.fsmonitor=false", "-c", "core.fsmonitor=true"])
+        );
+        let mut want_env = default_env.clone();
+        want_env.push((
+            OsString::from("GIT_TERMINAL_PROMPT"),
+            Some(OsString::from("1")),
+        ));
+        assert_eq!(commit.get_executor().env, want_env);
+
+        let mut sym = SymbolicRefCommand::read("HEAD");
+        sym.env("LATE", "1");
+        repo.scope_command(&mut sym);
+        assert_eq!(
+            sym.get_executor().global_args,
+            os(&["-c", "core.fsmonitor=false"])
+        );
+        assert_eq!(sym.get_executor().env.last().unwrap().0, "LATE");
+    }
+
+    #[test]
+    fn repository_without_defaults_adds_nothing() {
+        let repo = Repository::new_unchecked("/tmp/some-repo");
+        assert!(repo.defaults().is_empty());
+        let status = repo.status();
+        assert!(status.get_executor().global_args.is_empty());
+        assert!(status.get_executor().env.is_empty());
     }
 
     #[test]
