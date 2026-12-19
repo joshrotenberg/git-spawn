@@ -347,6 +347,23 @@ assert_eq!(repo.resolve("HEAD").await?.as_deref(), Some("abc123"));
 assert_eq!(runner.argv()[0], ["rev-parse", "--verify", "--quiet", "HEAD"]);
 ```
 
+### Test fixtures
+
+The `testing` feature also has `TestRepo`: a temporary repository on `main`
+with a pinned identity, reproducible commit dates, no signing, no CRLF
+conversion and no hooks, isolated from global and system config
+(`GIT_CONFIG_GLOBAL`, `GIT_CONFIG_NOSYSTEM`, `HOME`). `TestRepo::with_origin()`
+adds a bare `origin` that the repository tracks.
+
+```rust
+use git_spawn::testing::TestRepo;
+
+let fixture = TestRepo::with_origin().await?;
+let sha = fixture.commit("add file", &[("a.txt", "a\n")]).await?;
+fixture.push().execute().await?;
+assert_eq!(fixture.origin().unwrap().resolve("main").await?, Some(sha));
+```
+
 ### Git binary and version floor
 
 Commands spawn an absolute path: `git_program(path)` if set, else
@@ -582,7 +599,7 @@ fn main() -> git_spawn::Result<()> {
 | `serde`    |   off   | `Serialize` / `Deserialize` derives on parsed and workflow value types |
 | `workflow` |   off   | All higher-level helpers listed above; implies `parse`                  |
 | `blocking` |   off   | `execute_blocking()` and friends: same builders, run with `std::process`, no async runtime needed |
-| `testing`  |   off   | `testing::RecordingRunner`, a fake `GitRunner` for unit tests without git |
+| `testing`  |   off   | `testing::TestRepo` fixtures and `testing::RecordingRunner`, a fake `GitRunner` |
 
 ## Contributing
 

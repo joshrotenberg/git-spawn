@@ -104,7 +104,7 @@
 //! | `serde`    |   off   | `Serialize`/`Deserialize` on parser and workflow value types |
 //! | `workflow` |   off   | Higher-level helpers ([`info`], [`branches`], [`changes`], [`conflicts`], [`history`], [`hooks`], [`patches`], [`remotes`], [`search`], [`signing`], [`stashes`], [`tags`], [`workflow`]); implies `parse` |
 //! | `blocking` |   off   | Synchronous `execute_blocking` APIs without an async runtime; see `blocking` |
-//! | `testing`  |   off   | Test support: a recording fake [`GitRunner`] (see `testing`) |
+//! | `testing`  |   off   | Test support: `TestRepo` fixtures and a recording fake [`GitRunner`] (see `testing`) |
 //!
 //! ## Error handling
 //!
