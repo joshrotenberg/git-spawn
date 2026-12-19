@@ -157,6 +157,7 @@ async fn explicit_update_after_scrub_wins() {
 }
 
 /// Variables a POSIX shell or Git adds to the environment of a `!` alias.
+#[cfg(unix)]
 fn added_by_shell_or_git(key: &str) -> bool {
     key.starts_with("GIT_") || matches!(key, "PWD" | "OLDPWD" | "SHLVL" | "_")
 }
