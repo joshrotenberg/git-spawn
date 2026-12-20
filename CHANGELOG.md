@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0](https://github.com/joshrotenberg/git-spawn/compare/v0.4.0...v0.5.0) - 2026-12-19
+
+
+### Bug Fixes
+
+- Refuse positional arguments that git would read as options ([#203](https://github.com/joshrotenberg/git-spawn/pull/203)) [**breaking**]
+
+### Features
+
+- Typed push reports and merge/rebase outcomes ([#209](https://github.com/joshrotenberg/git-spawn/pull/209))
+- TestRepo fixtures isolated from machine config ([#208](https://github.com/joshrotenberg/git-spawn/pull/208))
+- Pluggable GitRunner with a recording fake ([#207](https://github.com/joshrotenberg/git-spawn/pull/207))
+- Resolve git from absolute PATH entries and enforce a version floor ([#206](https://github.com/joshrotenberg/git-spawn/pull/206)) [**breaking**]
+- Classify failures with Error::kind() ([#205](https://github.com/joshrotenberg/git-spawn/pull/205))
+- Return absence as a value from query commands ([#204](https://github.com/joshrotenberg/git-spawn/pull/204))
+- Blocking execution API ([#202](https://github.com/joshrotenberg/git-spawn/pull/202))
+- Stream command output to a file or writer ([#200](https://github.com/joshrotenberg/git-spawn/pull/200)) [**breaking**]
+- Open a repository pinned to its resolved git dir ([#192](https://github.com/joshrotenberg/git-spawn/pull/192)) [**breaking**]
+- Env_clear and scrubbing of inherited GIT_* variables ([#191](https://github.com/joshrotenberg/git-spawn/pull/191)) [**breaking**]
+- Default global args and environment on Repository ([#190](https://github.com/joshrotenberg/git-spawn/pull/190))
+
 ## [0.4.0](https://github.com/joshrotenberg/git-spawn/compare/v0.3.0...v0.4.0) - 2026-10-03
 
 
